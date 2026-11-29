@@ -21,6 +21,17 @@ internal fun certActivity(context: Context): Activity? {
     }
     return null
 }
+/** Temporary QA exception only for explicitly versioned beta APKs.
+ * Stable, recovery, unknown versions and lookup failures keep protection. */
+internal fun certScreenshotsAllowed(versionName: String?): Boolean =
+    versionName != null && Regex("""\d+\.\d+\.\d+-beta\.\d+""").matches(versionName)
+
+internal fun certScreenshotsAllowed(context: Context): Boolean =
+    runCatching {
+        @Suppress("DEPRECATION")
+        certScreenshotsAllowed(context.packageManager.getPackageInfo(context.packageName, 0).versionName)
+    }.getOrDefault(false)
+
 internal fun certLockEnabled(c: Context): Boolean =
     c.getSharedPreferences("navtasks-certificate-lock", Context.MODE_PRIVATE).getBoolean("enabled", false)
 internal fun certSetLock(c: Context, enabled: Boolean) {

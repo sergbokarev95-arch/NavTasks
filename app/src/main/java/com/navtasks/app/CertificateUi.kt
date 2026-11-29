@@ -108,7 +108,8 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
     DisposableEffect(activity) {
         val window = activity?.window
         val wasSecure = window?.attributes?.flags?.and(WindowManager.LayoutParams.FLAG_SECURE) != 0
-        window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        val addedSecure = !certScreenshotsAllowed(context) && !wasSecure && window != null
+        if (addedSecure) window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val lifecycle = (activity as? androidx.activity.ComponentActivity)?.lifecycle
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -129,7 +130,7 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
             // Invalidate callbacks before cancellation: a departed vault never unlocks.
             authGeneration++
             signal?.cancel()
-            if (!wasSecure) window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            if (addedSecure) window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
     }
     LaunchedEffect(unlocked) {
