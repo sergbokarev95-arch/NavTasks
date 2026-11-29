@@ -16,7 +16,7 @@ android {
         applicationId = "com.navtasks.app"
         minSdk = 31
         targetSdk = 36
-        versionCode = 346
+        versionCode = 349
         versionName = "1.2.0"
     }
 
@@ -42,7 +42,8 @@ android {
         }
         release {
             isMinifyEnabled = false
-            // Approved stable 1.2.0: no release suffix.
+            // Recovery: exact stable 1.2.0 logic.
+            versionNameSuffix = "-recovery"
             // Same package ID and original signature; in-place install preserves data.
             // Same package as the installed, long-lived signed Beta. Android
             // does not migrate private app data across different package IDs.
