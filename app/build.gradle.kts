@@ -16,7 +16,7 @@ android {
         applicationId = "com.navtasks.app"
         minSdk = 31
         targetSdk = 36
-        versionCode = 349
+        versionCode = 351
         versionName = "1.2.0"
     }
 
