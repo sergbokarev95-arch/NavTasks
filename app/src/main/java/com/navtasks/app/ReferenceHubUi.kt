@@ -37,6 +37,7 @@ internal fun ReferenceHubScreen(
     lang: UiLanguage,
     profileId: String,
     smoothReturnTick: Int = 0,
+    onCertificates: () -> Unit,
 ) {
     val context = LocalContext.current
     val equipmentStore = remember(context, profileId) {
@@ -82,6 +83,9 @@ internal fun ReferenceHubScreen(
     val showPersonal = referencePlaceholderMatches(query, personalName,
         localized("Свои PDF, Word и папки", "Your PDF, Word and folders", lang)) ||
         personalHits > 0
+    val certificatesName = localized("Мои сертификаты", "My certificates", lang)
+    val certificatesSubtitle = localized("Личные морские документы", "Personal maritime documents", lang)
+    val showCertificates = referencePlaceholderMatches(query, certificatesName, certificatesSubtitle)
     val equipmentSubtitle = localized("Процедуры и выдержки из мануалов",
         "Equipment, procedures and manual excerpts", lang)
     val equipmentMatches = if (query.isBlank()) emptyList()
@@ -96,6 +100,7 @@ internal fun ReferenceHubScreen(
             NavReferenceSearchRow("viq", "VIQ7", viqSubtitle, later),
             NavReferenceSearchRow("equipment", localized("Оборудование", "Equipment", lang),
                 equipmentSubtitle, ""),
+            NavReferenceSearchRow("certificates", certificatesName, certificatesSubtitle, ""),
             NavReferenceSearchRow("personal", personalName,
                 localized("Мануалы и файлы", "Manuals and files", lang), ""),
         ), query,
@@ -122,6 +127,7 @@ internal fun ReferenceHubScreen(
                 if (showInspections) add("inspections")
                 if (showEquipment) add("equipment")
                 if (showPersonal) add("personal")
+                if (showCertificates) add("certificates")
             }
             val rootSection = if (hit.sectionId == "sire" || hit.sectionId == "viq")
                 "inspections" else hit.sectionId
@@ -282,7 +288,7 @@ internal fun ReferenceHubScreen(
             verticalArrangement = Arrangement.spacedBy(NavEventLayout.sectionGap),
         ) {
             if (query.isNotBlank() && !showInspections &&
-                !showEquipment && !showPersonal) {
+                !showEquipment && !showPersonal && !showCertificates) {
                 item {
                     Column(Modifier.fillMaxWidth().personalNoteCard(p, NavEventLayout.cardRadius).padding(14.dp)) {
                         Text(localized("Разделов по запросу не найдено.",
@@ -359,7 +365,13 @@ internal fun ReferenceHubScreen(
                     }
                 }
             }
-            // Keep the existing independent equipment exchange entry point below the three categories.
+            if (showCertificates) item(key = "reference-certificates") {
+                ReferencePlaceholderTile(p, certificatesName, certificatesSubtitle,
+                    localized("Сроки действия и напоминания", "Expiry dates and reminders", lang),
+                    query, activeHit = focusedSearchHit?.takeIf { it.sectionId == "certificates" },
+                    glyph = "certificate", onClick = onCertificates)
+            }
+            // Keep the existing independent equipment exchange entry point below the categories.
             if (query.isBlank()) {
                 item(key = "reference-exchange") {
                     Box(

@@ -49,12 +49,10 @@ private fun certStatusColor(d: SeaCertificate, day: LocalDate, p: NavPalette) = 
 }
 
 @Composable
-internal fun CertificateTodayCard(day: LocalDate, p: NavPalette, lang: UiLanguage, onOpen: () -> Unit) {
-    val context = LocalContext.current
-    val count = remember(context, day) { runCatching { CertificateStore(context).read().documents.count { certDueOn(it, day) } }.getOrDefault(0) }
+internal fun CertificateTodayCard(count: Int, p: NavPalette, lang: UiLanguage, onOpen: () -> Unit) {
     if (count > 0) Row(Modifier.fillMaxWidth().personalNoteCard(p, NavEventLayout.cardRadius)
         .glassClickable(onOpen).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        NavGlassGlyph("reference", p.warningText, Modifier.size(25.dp))
+        NavGlassGlyph("certificate", p.warningText, Modifier.size(25.dp))
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(localized("Мои сертификаты", "My certificates", lang), color = p.text, fontWeight = FontWeight.Medium)
@@ -135,7 +133,7 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
         if (busy) return
         busy = true; error = false
         scope.launch {
-            val result = withContext(NonCancellable + Dispatchers.IO) { runCatching { action().also { NavCertificateAlerts.reschedule(context) } } }
+            val result = withContext(NonCancellable + Dispatchers.IO) { runCatching { action().also { runCatching { NavCertificateAlerts.reschedule(context) } } } }
             busy = false
             result.onSuccess { catalog = it; done() }.onFailure { error = true }
         }
@@ -233,7 +231,7 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
                     ReferenceLiquidGlassAction(p, "search", localized("Поиск", "Search", lang)) { search = !search; if (!search) query = "" }
                     ReferenceLiquidGlassAction(p, "plus", localized("Добавить", "Add", lang)) {
                         original = null; staged = emptyList()
-                        editor = SeaCertificate(category = categoryFilter ?: c.categories.last().id)
+                        editor = SeaCertificate(category = categoryFilter?.takeIf { id -> c.categories.any { it.id == id } } ?: c.categories.last().id)
                     }
                 }
             }
@@ -334,7 +332,7 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
                         if (selecting) Checkbox(doc.id in selected, onCheckedChange = { checked ->
                             selected = if (checked) selected + doc.id else selected - doc.id
                         })
-                        else NavGlassGlyph("reference", certStatusColor(doc, day, p), Modifier.size(25.dp))
+                        else NavGlassGlyph("certificate", certStatusColor(doc, day, p), Modifier.size(25.dp))
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(doc.title, color = p.text, fontWeight = FontWeight.Medium)
@@ -422,7 +420,8 @@ private fun CertificateEditor(d: SeaCertificate, original: SeaCertificate?, cate
     var dateMode by remember { mutableStateOf<String?>(null) }
     var custom by remember { mutableStateOf("") }
     var categoryMenu by remember { mutableStateOf(false) }
-    val valid = d.title.isNotBlank() && (d.issued == null || d.expiry == null || d.issued <= d.expiry)
+    var indefiniteConfirmed by remember(d.id) { mutableStateOf(original != null && original.expiry == null) }
+    val valid = d.title.isNotBlank() && (d.expiry != null || indefiniteConfirmed) && (d.issued == null || d.expiry == null || d.issued <= d.expiry)
     ReferenceEditorSheet(p, lang, localized("Сертификат", "Certificate", lang), !busy && valid && d != original, onDismiss, onSave) {
         if (error) Text(localized("Не удалось добавить или сохранить файл.", "Could not add or save the file.", lang), color = p.systemRed)
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = NavTodayVisualTokens.accentInk(p.dark))
@@ -441,8 +440,11 @@ private fun CertificateEditor(d: SeaCertificate, original: SeaCertificate?, cate
             NavEventValueRow(localized("Дата выдачи", "Issue date", lang), d.issued?.let { navDate(it, lang, true) } ?: "—", p, chevron = true) { dateMode = "issued" }
             if (d.issued != null) NavEventActionRow(localized("Очистить дату выдачи", "Clear issue date", lang), p) { onChange(d.copy(issued = null)) }
             NavEventDivider(p)
-            NavEventSwitchRow(localized("Бессрочный", "No expiry", lang), d.expiry == null, p) { onChange(d.copy(expiry = if (it) null else LocalDate.now().plusYears(5))) }
-            if (d.expiry != null) NavEventValueRow(localized("Действует до", "Expiry date", lang), navDate(d.expiry, lang, true), p, chevron = true) { dateMode = "expiry" }
+            NavEventSwitchRow(localized("Бессрочный", "No expiry", lang), d.expiry == null && indefiniteConfirmed, p) {
+                indefiniteConfirmed = it
+                if (it) onChange(d.copy(expiry = null)) else dateMode = "expiry"
+            }
+            if (d.expiry != null || !indefiniteConfirmed) NavEventValueRow(localized("Действует до", "Expiry date", lang), d.expiry?.let { navDate(it, lang, true) } ?: localized("Указать", "Select", lang), p, chevron = true) { dateMode = "expiry" }
             if (!valid && d.issued != null && d.expiry != null && d.issued > d.expiry) Text(localized("Дата окончания раньше даты выдачи", "Expiry precedes issue date", lang), color = p.systemRed)
         }
         if (d.expiry != null) ReferenceManualPanel(p) {
@@ -460,7 +462,7 @@ private fun CertificateEditor(d: SeaCertificate, original: SeaCertificate?, cate
                 }
             }
             ReferenceField(localized("Свой интервал (1–3650 дней)", "Custom interval (1–3650 days)", lang), custom, { custom = it.filter(Char::isDigit).take(4) }, p)
-            NavSettingsAction(localized("Добавить интервал", "Add interval", lang), p, enabled = custom.toIntOrNull() in 1..3650 && d.reminders.size < 20) {
+            NavSettingsAction(localized("Добавить интервал", "Add interval", lang), p, enabled = (custom.toIntOrNull() ?: 0) in 1..3650 && d.reminders.size < 20) {
                 custom.toIntOrNull()?.let { onChange(d.copy(reminders = (d.reminders + it).distinct())); custom = "" }
             }
             Text(localized("В день окончания также будет напоминание.", "A reminder also appears on the expiry date.", lang), color = p.muted, fontSize = 12.sp)

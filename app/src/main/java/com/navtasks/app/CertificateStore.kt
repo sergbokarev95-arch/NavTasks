@@ -10,6 +10,17 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
+private fun InputStream.certReadUpTo(limit: Int): ByteArray {
+    val out = ByteArrayOutputStream()
+    val buf = ByteArray(65536)
+    while (out.size() < limit) {
+        val n = read(buf, 0, minOf(buf.size, limit - out.size()))
+        if (n < 0) break
+        if (n > 0) out.write(buf, 0, n)
+    }
+    return out.toByteArray()
+}
+
 /** Global personal vault. Not a profile directory and not in Android Auto Backup. */
 internal class CertificateStore(context: Context) {
     private val app = context.applicationContext
@@ -20,7 +31,7 @@ internal class CertificateStore(context: Context) {
     private fun ensure() { check(root.isDirectory || root.mkdirs()); check(blobs.isDirectory || blobs.mkdirs()) }
     fun read(): CertCatalog = synchronized(lock) {
         if (!file.baseFile.exists() && !File(root, "catalog.json.bak").exists()) CertCatalog(certDefaults, emptyList())
-        else file.openRead().use { certDecode(it.readNBytes(8 * 1024 * 1024 + 1).also { b -> require(b.size <= 8 * 1024 * 1024) }.toString(Charsets.UTF_8)) }
+        else file.openRead().use { certDecode(it.certReadUpTo(8 * 1024 * 1024 + 1).also { b -> require(b.size <= 8 * 1024 * 1024) }.toString(Charsets.UTF_8)) }
     }
     private fun write(c: CertCatalog) {
         ensure()
@@ -36,7 +47,7 @@ internal class CertificateStore(context: Context) {
         return md.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
     }
     private fun mime(f: File): String {
-        val b = f.inputStream().use { it.readNBytes(8) }
+        val b = f.inputStream().use { it.certReadUpTo(8) }
         return when {
             b.size >= 5 && b.copyOfRange(0, 5).contentEquals("%PDF-".toByteArray()) -> "application/pdf"
             b.size >= 3 && b[0] == 0xff.toByte() && b[1] == 0xd8.toByte() && b[2] == 0xff.toByte() -> "image/jpeg"
@@ -132,14 +143,15 @@ internal class CertificateStore(context: Context) {
                 val entries = z.entries().toList()
                 require(entries.size <= 2001 && entries.map { it.name }.distinct().size == entries.size)
                 val meta = z.getEntry("catalog.json") ?: error("Missing catalog")
-                val incoming = z.getInputStream(meta).use { certDecode(it.readNBytes(8 * 1024 * 1024 + 1).also { b -> require(b.size <= 8 * 1024 * 1024) }.toString(Charsets.UTF_8)) }
+                val incoming = z.getInputStream(meta).use { certDecode(it.certReadUpTo(8 * 1024 * 1024 + 1).also { b -> require(b.size <= 8 * 1024 * 1024) }.toString(Charsets.UTF_8)) }
                 val expected = setOf("catalog.json") + incoming.documents.flatMap { it.attachments }.map { "documents/" + it.id }
                 require(entries.map { it.name }.toSet() == expected)
                 val before = read()
                 val cats = before.categories.toMutableList()
                 val mapping = incoming.categories.associate { c ->
                     val existing = cats.firstOrNull { it == c }
-                    val mapped = existing ?: c.copy(id = if (cats.any { it.id == c.id }) certId() else c.id).also { cats.add(it) }
+                    val mapped = existing ?: (if (cats.any { it.id == c.id })
+                        c.copy(id = certId(), title = certCategoryName(c, UiLanguage.EN)) else c).also { cats.add(it) }
                     c.id to mapped.id
                 }
                 val docs = before.documents.toMutableList()

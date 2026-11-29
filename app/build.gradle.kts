@@ -16,8 +16,8 @@ android {
         applicationId = "com.navtasks.app"
         minSdk = 31
         targetSdk = 36
-        versionCode = 346
-        versionName = "1.2.0"
+        versionCode = 348
+        versionName = "1.3.0"
     }
 
     signingConfigs {
@@ -42,7 +42,8 @@ android {
         }
         release {
             isMinifyEnabled = false
-            // Approved stable 1.2.0: no release suffix.
+            // Personal certificate vault opt-in beta; stable OTA remains 1.2.0.
+            versionNameSuffix = "-beta.1"
             // Same package ID and original signature; in-place install preserves data.
             // Same package as the installed, long-lived signed Beta. Android
             // does not migrate private app data across different package IDs.

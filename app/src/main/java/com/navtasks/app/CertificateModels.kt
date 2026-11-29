@@ -55,6 +55,7 @@ internal fun validateCertCatalog(c: CertCatalog) {
         require(certValidId(d.id) && d.title.isNotBlank() && d.title.length <= 300 && d.category in cats)
         require(d.number.length <= 300 && d.issuer.length <= 300 && d.notes.length <= 10000)
         require(d.issued == null || d.expiry == null || d.issued <= d.expiry)
+        require(listOfNotNull(d.issued, d.expiry).all { it.year in 1900..2200 })
         require(d.reminders.size <= 20 && d.reminders.distinct().size == d.reminders.size && d.reminders.all { it in 1..3650 })
         require(d.attachments.size <= 50)
     }

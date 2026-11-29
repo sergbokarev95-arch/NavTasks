@@ -27,7 +27,7 @@ internal fun certSetLock(c: Context, enabled: Boolean) {
     check(c.getSharedPreferences("navtasks-certificate-lock", Context.MODE_PRIVATE).edit().putBoolean("enabled", enabled).commit())
 }
 internal fun certAuthenticate(context: Context, lang: UiLanguage, result: (Boolean) -> Unit): CancellationSignal? {
-    val activity = certActivity(context) ?: return null.also { result(false) }
+    val activity = certActivity(context) ?: run { result(false); return null }
     val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
     if (activity.getSystemService(BiometricManager::class.java).canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
         result(false); return null

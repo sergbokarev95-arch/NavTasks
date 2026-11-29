@@ -169,6 +169,7 @@ object NavNotifications {
     }
 
     fun reschedule(context: Context, store: TaskStore, settings: NavSettings) {
+        runCatching { NavCertificateAlerts.reschedule(context, settings) }
         createChannels(context)
         migrateOldServiceNotificationMarkers(context)
         val today = LocalDate.now()

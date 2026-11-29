@@ -52,6 +52,7 @@ internal object NavCertificateAlerts {
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "NavTasks certificates", NotificationManager.IMPORTANCE_DEFAULT))
             val lang = settings.language
             val pi = PendingIntent.getActivity(c, 78122, Intent(c, MainActivity::class.java)
+                .putExtra("openCertificates", true)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             nm.notify(78123, Notification.Builder(c, CHANNEL)

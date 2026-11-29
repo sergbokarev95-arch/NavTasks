@@ -10,9 +10,10 @@ data class NavOpenRequest(
     val runKey: String?,
     val workOrderId: String?,
     val openMissed: Boolean,
+    val openCertificates: Boolean = false,
 )
 
-internal enum class NavOpenDestination { TODAY, TASK, AMOS, MISSED }
+internal enum class NavOpenDestination { TODAY, TASK, AMOS, MISSED, CERTIFICATES }
 
 /** Reject stale/deleted profile IDs rather than accidentally opening another ship's record. */
 internal fun resolveNavProfileTarget(
@@ -30,5 +31,6 @@ internal fun navOpenDestination(request: NavOpenRequest): NavOpenDestination = w
     !request.workOrderId.isNullOrBlank() -> NavOpenDestination.AMOS
     !request.runKey.isNullOrBlank() -> NavOpenDestination.TASK
     request.openMissed -> NavOpenDestination.MISSED
+    request.openCertificates -> NavOpenDestination.CERTIFICATES
     else -> NavOpenDestination.TODAY
 }

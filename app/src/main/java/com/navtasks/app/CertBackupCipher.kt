@@ -43,7 +43,12 @@ internal object CertBackupCipher {
         var index = 0
         var total = 0L
         while (true) {
-            val n = input.readNBytes(buf, 0, buf.size)
+            var n = 0
+            while (n < buf.size) {
+                val count = input.read(buf, n, buf.size - n)
+                if (count < 0) break
+                if (count > 0) n += count
+            }
             total += n
             require(total <= LIMIT)
             val sealed = cipher(Cipher.ENCRYPT_MODE, key, header, prefix, index++).doFinal(buf, 0, n)

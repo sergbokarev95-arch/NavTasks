@@ -279,6 +279,7 @@ fun NavTasksApp(
                 }
             }
     }
+    var showCertificates by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showProfiles by rememberSaveable { mutableStateOf(false) }
     // Root-only temporary quick switch, independent of full profile management.
@@ -407,6 +408,7 @@ fun NavTasksApp(
             quickProfileOpen = false
             editorOpen = false
             showSettings = false
+            showCertificates = false
             showProfiles = false
             showServices = false
             showWorks = false
@@ -443,6 +445,7 @@ fun NavTasksApp(
                     selectedDate = LocalDate.now()
                     pendingMissedDeepLink = true
                 }
+                NavOpenDestination.CERTIFICATES -> showCertificates = true
                 NavOpenDestination.TODAY -> {
                     tab = 0
                     selectedDate = LocalDate.now()
@@ -493,15 +496,16 @@ fun NavTasksApp(
         }
     }
 
-    val pinchEligible = !editorOpen && !showSettings && !showProfiles &&
+    val pinchEligible = !showCertificates && !editorOpen && !showSettings && !showProfiles &&
         !showServices && !showWorks && !showRoutineTasks &&
         !showWorkOrders && !showCalendar
 
     // Android gesture navigation dispatches the system Back action here. At the root
     // of Today there is intentionally no interception so the user can leave the app.
-    BackHandler(enabled = quickProfileOpen || editorOpen || showSettings || showProfiles || showServices || showWorks || showRoutineTasks || showWorkOrders || showCalendar ||
+    BackHandler(enabled = showCertificates || quickProfileOpen || editorOpen || showSettings || showProfiles || showServices || showWorks || showRoutineTasks || showWorkOrders || showCalendar ||
             profiles.active.kind == NavProfileKind.PERSONAL || tabHistory.isNotEmpty() || tab != 0) {
         when {
+            showCertificates -> showCertificates = false
             quickProfileOpen -> quickProfileOpen = false
             editorOpen -> editorOpen = false
             showProfiles -> showProfiles = false
@@ -542,7 +546,11 @@ fun NavTasksApp(
             NavGlassBackdrop(palette)
             // The underlying page stays mounted while the editor sheet slides
             // from the Add control; this also preserves list/calendar scroll.
-            if (showProfiles) {
+            if (showCertificates) {
+                Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                    CertificateScreen(palette, lang, onBack = { showCertificates = false })
+                }
+            } else if (showProfiles) {
                 ProfilesScreen(profiles, store, handoverStore, serviceStore, workOrderStore, palette, lang,
                     onBack = {
                         showProfiles = false
@@ -749,6 +757,7 @@ fun NavTasksApp(
                                             showWorks = true
                                             showServices = true
                                         },
+                                        onCertificates = { showCertificates = true },
                                         openMissed = pendingMissedDeepLink,
                                         onOpenMissedHandled = { pendingMissedDeepLink = false },
                                         smoothReturnTick = todayReturnTick)
@@ -775,7 +784,8 @@ fun NavTasksApp(
                                     )
                                     else -> ReferenceHubScreen(palette, lang,
                                         profileId = profiles.activeId,
-                                        smoothReturnTick = referenceReturnTick)
+                                        smoothReturnTick = referenceReturnTick,
+                                        onCertificates = { showCertificates = true })
                                 }
                             }
                         }
@@ -1034,6 +1044,7 @@ private fun TodayScreenV2(
     onAmos: (String) -> Unit,
     onAmosHistory: (String) -> Unit,
     onServices: (String) -> Unit,
+    onCertificates: () -> Unit,
     openMissed: Boolean = false,
     onOpenMissedHandled: () -> Unit = {},
     smoothReturnTick: Int = 0,
@@ -1055,6 +1066,10 @@ private fun TodayScreenV2(
         }
     }
     val currentDay = now.toLocalDate()
+    val certificateContext = LocalContext.current
+    val certificateDueCount = remember(certificateContext, selectedDay, currentDay) {
+        runCatching { CertificateStore(certificateContext).read().documents.count { certDueOn(it, selectedDay) } }.getOrDefault(0)
+    }
     val rows = store.forDate(selectedDay)
     val incomplete = rows.filterNot { it.second.completed }
     val complete = rows.filter { it.second.completed }
@@ -1256,6 +1271,9 @@ private fun TodayScreenV2(
                     }
                 }
             } else {
+                if (certificateDueCount > 0) item(key = "today-certificates") {
+                    CertificateTodayCard(certificateDueCount, p, lang, onCertificates)
+                }
                 if (hasWork) {
                     item(key = "today-work-agenda") {
                         WorkAgendaTodaySection(
@@ -1276,7 +1294,7 @@ private fun TodayScreenV2(
                             viewingDate = selectedDay, today = currentDay)
                     }
                 }
-                if (incomplete.isEmpty() && !hasWork && completedTotal == 0) item {
+                if (incomplete.isEmpty() && !hasWork && certificateDueCount == 0 && completedTotal == 0) item {
                     NavPanel(p) { Text(localized("На этот день всё выполнено ✓", "All done for this day ✓", lang), color = p.successText) }
                 }
                 if (completedTotal > 0) item {

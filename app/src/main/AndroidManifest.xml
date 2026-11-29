@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -33,6 +34,15 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/navtasks_reference_share_paths" />
         </provider>
+        <provider
+            android:name=".CertificateShareProvider"
+            android:authorities="${applicationId}.certificate.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/navtasks_certificate_share_paths" />
+        </provider>
+        <receiver android:name=".CertificateAlarmReceiver" android:exported="false" />
         <!-- Isolated read-only PDF viewer; never accepts external Intents. -->
         <activity
             android:name=".ReferencePdfActivity"

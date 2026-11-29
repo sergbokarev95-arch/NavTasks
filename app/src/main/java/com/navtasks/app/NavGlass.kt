@@ -604,6 +604,13 @@ fun NavGlassGlyph(kind: String, color: Color, modifier: Modifier = Modifier) {
                 }
                 drawPath(folderOutline, color, style = Stroke(width, cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
+            "certificate" -> {
+                drawRoundRect(color, topLeft = pt(5f, 3.5f), size = Size(20f*s, 23f*s),
+                    cornerRadius = CornerRadius(3f*s), style = Stroke(width))
+                drawLine(color, pt(10f, 9f), pt(20f, 9f), width, cap = StrokeCap.Round)
+                drawLine(color, pt(10f, 14f), pt(20f, 14f), width, cap = StrokeCap.Round)
+                drawCircle(color, radius = 3.5f*s, center = pt(15f, 21f), style = Stroke(width))
+            }
             "reference" -> {
                 // Thin open-book outline, drawn with the same stroke as the dock.
                 // No filled emoji or extra dependency; centered at 24dp.

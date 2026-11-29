@@ -33,9 +33,10 @@ class MainActivity : ComponentActivity() {
         val runKey = incoming.getStringExtra("runKey")
         val workOrderId = incoming.getStringExtra("workOrderId")
         val openMissed = incoming.getBooleanExtra("openMissed", false)
+        val openCertificates = incoming.getBooleanExtra("openCertificates", false)
         openRequest = if (profileId != null || runKey != null ||
-            workOrderId != null || openMissed) {
-            NavOpenRequest(++nextOpenSerial, profileId, runKey, workOrderId, openMissed)
+            workOrderId != null || openMissed || openCertificates) {
+            NavOpenRequest(++nextOpenSerial, profileId, runKey, workOrderId, openMissed, openCertificates)
         } else null
     }
 
