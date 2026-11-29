@@ -127,6 +127,22 @@ internal class CertificateStore(context: Context) {
         val next = before.copy(categories = before.categories.filterNot { it.id == id })
         write(next); next
     }
+    /** Plain crewing ZIP: only selected original scans; no catalogue or other metadata. */
+    fun exportSelectedScans(output: OutputStream, docs: List<SeaCertificate>) = synchronized(lock) {
+        val current = read()
+        val selected = certSelectedScans(current, docs.map { it.id }.toSet())
+        require(selected == docs || selected.toSet() == docs.toSet())
+        val files = certScanFiles(selected)
+        require(files.isNotEmpty())
+        val sources = files.map { it to verified(it.attachment) }
+        ZipOutputStream(BufferedOutputStream(output)).use { zip ->
+            for ((file, source) in sources) {
+                zip.putNextEntry(ZipEntry(file.name))
+                source.inputStream().use { it.copyTo(zip) }
+                zip.closeEntry()
+            }
+        }
+    }
     fun exportBackup(output: OutputStream, password: CharArray? = null) = synchronized(lock) {
         ensure()
         val c = read()

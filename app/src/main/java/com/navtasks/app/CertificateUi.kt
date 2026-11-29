@@ -26,6 +26,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.state.ToggleableState
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.Dispatchers
@@ -98,6 +99,8 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
     var deleteDoc by remember { mutableStateOf<String?>(null) }
     var selecting by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(emptySet<String>()) }
+    var pendingScanExport by remember { mutableStateOf(emptyList<SeaCertificate>()) }
+    var scanExportSaved by remember { mutableStateOf(false) }
     var backupMode by remember { mutableStateOf<String?>(null) }
     var pass by remember { mutableStateOf("") }
     var legacyRestoreUri by remember { mutableStateOf<android.net.Uri?>(null) }
@@ -220,6 +223,19 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
             }
         }
     }
+    val exportScans = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        val docs = pendingScanExport
+        pendingScanExport = emptyList()
+        if (uri != null && docs.isNotEmpty()) {
+            busy = true; error = false; scanExportSaved = false
+            scope.launch {
+                val result = withContext(NonCancellable + Dispatchers.IO) {
+                    runCatching { context.contentResolver.openOutputStream(uri, "w")!!.use { store.exportSelectedScans(it, docs) } }
+                }
+                busy = false; error = result.isFailure; scanExportSaved = result.isSuccess
+            }
+        }
+    }
     fun restoreArchive(uri: android.net.Uri, password: CharArray? = null) {
         mutate({ try {
             context.contentResolver.openInputStream(uri)!!.use { store.restoreBackup(it, password) }
@@ -274,7 +290,7 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
             preview != null -> preview = null
             detailId != null -> detailId = null
             settingsOpen -> settingsOpen = false
-            selecting -> { selecting = false; selected = emptySet() }
+            selecting -> { selecting = false; selected = emptySet(); scanExportSaved = false }
             search -> { search = false; query = "" }
             else -> onBack()
         }
@@ -293,6 +309,7 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
                 preview != null -> localized("Документ", "Document", lang)
                 d != null -> localized("Сертификат", "Certificate", lang)
                 settingsOpen -> localized("Настройки сертификатов", "Certificate settings", lang)
+                selecting -> localized("Экспорт сканов", "Export scans", lang)
                 else -> localized("Мои сертификаты", "My certificates", lang)
             }, color = p.text, fontSize = 20.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
             if (unlocked && c != null && !busy && preview == null) {
@@ -300,7 +317,7 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
                     original = d; editor = d; staged = emptyList()
                     indefiniteConfirmed = d.expiry == null
                     customTitleMode = d.templateId == null
-                } else if (!settingsOpen) {
+                } else if (!settingsOpen && !selecting) {
                     ReferenceLiquidGlassAction(p, "search", localized("Поиск", "Search", lang)) { search = !search; if (!search) query = "" }
                     ReferenceLiquidGlassAction(p, "settings", localized("Настройки сертификатов", "Certificate settings", lang)) {
                         settingsOpen = true; selecting = false; selected = emptySet()
@@ -365,6 +382,26 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
                         "Transfer all certificates and attachments to another device. The archive is not password protected.", lang), color = p.muted, fontSize = 12.sp)
                 }
             }
+        } else if (selecting) {
+            val docs = certSelectedScans(c, selected)
+            CertificateScanSelection(c, selected, p, lang, busy,
+                onChange = { selected = it; scanExportSaved = false },
+                modifier = Modifier.weight(1f))
+            if (scanExportSaved) Text(localized("Архив сканов сохранён", "Scan archive saved", lang), color = p.successText, fontSize = 13.sp)
+            ReferenceManualPanel(p) {
+                Text(localized("Документов: ", "Documents: ", lang) + docs.size +
+                    localized("  ·  Файлов: ", "  ·  Files: ", lang) + docs.sumOf { it.attachments.size }, color = p.muted, fontSize = 13.sp)
+                NavSettingsAction(localized("Отправить сканы", "Share scans", lang), p,
+                    enabled = !busy && docs.isNotEmpty(), accent = true) { share(docs) }
+                NavSettingsAction(localized("Сохранить ZIP со сканами", "Save scans as ZIP", lang), p,
+                    enabled = !busy && docs.isNotEmpty()) {
+                    pendingScanExport = docs
+                    exportScans.launch("NavTasks_Scans.zip")
+                }
+                Text(localized("Только PDF и изображения. Без карточек NavTasks и паролей.",
+                    "PDFs and images only. No NavTasks records or passwords.", lang), color = p.muted, fontSize = 12.sp)
+            }
+            Spacer(Modifier.height(8.dp))
         } else {
             val listState = rememberLazyListState()
             val filtered = c.documents.filter { doc ->
@@ -393,29 +430,19 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                if (selecting) TextButton(onClick = {
-                    selected = c.documents.filter { it.attachments.isNotEmpty() }.map { it.id }.toSet()
-                }, enabled = !busy) { Text(localized("Выбрать все", "Select all", lang), color = p.text) }
-                TextButton(onClick = { selecting = !selecting; selected = emptySet() }, enabled = !busy && (selecting || c.documents.any { it.attachments.isNotEmpty() })) {
-                    Text(if (selecting) localized("Отмена", "Cancel", lang) else localized("Отправить документы", "Share documents", lang), color = p.text)
+                TextButton(onClick = { selecting = true; selected = emptySet(); scanExportSaved = false },
+                    enabled = !busy && c.documents.any { it.attachments.isNotEmpty() }) {
+                    Text(localized("Экспорт сканов", "Export scans", lang), color = p.text)
                 }
             }
-            if (selecting) NavSettingsAction(localized("Отправить выбранные: ", "Share selected: ", lang) + selected.size, p,
-                enabled = !busy && c.documents.any { it.id in selected && it.attachments.isNotEmpty() }, accent = true) { share(c.documents.filter { it.id in selected }) }
             LazyColumn(Modifier.weight(1f).revealSearchOnSettledTopPull(listState, search) { search = true }
                 .dismissSearchImeOnResultsGesture(search), state = listState,
                 verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 90.dp)) {
                 if (filtered.isEmpty()) item { Text(localized("Нет документов", "No documents", lang), color = p.muted, modifier = Modifier.padding(12.dp)) }
                 items(filtered, key = { it.id }) { doc ->
                     Row(Modifier.fillMaxWidth().personalNoteCard(p, NavEventLayout.cardRadius)
-                        .glassClickable {
-                            if (selecting) selected = if (doc.id in selected) selected - doc.id else selected + doc.id
-                            else detailId = doc.id
-                        }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (selecting) Checkbox(doc.id in selected, onCheckedChange = { checked ->
-                            selected = if (checked) selected + doc.id else selected - doc.id
-                        })
-                        else NavGlassGlyph("certificate", certStatusColor(doc, day, p), Modifier.size(25.dp))
+                        .glassClickable { detailId = doc.id }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        NavGlassGlyph("certificate", certStatusColor(doc, day, p), Modifier.size(25.dp))
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(doc.title, color = p.text, fontWeight = FontWeight.Medium)
@@ -482,7 +509,7 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
                         Text(localized("Этот файл был зашифрован в предыдущей версии. Введите пароль, заданный при его создании.", "This file was encrypted in an earlier version. Enter its original password.", lang))
                         OutlinedTextField(pass, { pass = it.take(256) }, label = { Text(localized("Пароль архива", "Archive password", lang)) }, singleLine = true, visualTransformation = PasswordVisualTransformation())
                     } else {
-                        Text(localized("Архив содержит все личные документы и не защищён паролем. Храните его в безопасном месте. Для крюинга используйте отправку выбранных документов.", "The archive contains all personal documents and is not password protected. Keep it somewhere safe. To send documents to crewing, use Share documents.", lang))
+                        Text(localized("Архив содержит все личные документы и не защищён паролем. Храните его в безопасном месте. Для крюинга используйте «Экспорт сканов».", "The archive contains all personal documents and is not password protected. Keep it somewhere safe. To send documents to crewing, use Export scans.", lang))
                     }
                 }
             },
@@ -498,6 +525,59 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
                 }
             }) { Text(if (legacy) localized("Импорт", "Import", lang) else localized("Экспорт", "Export", lang), color = NavTodayVisualTokens.accentInk(p.dark)) } },
             dismissButton = { TextButton(onClick = { dismissBackup() }) { Text(localized("Отмена", "Cancel", lang), color = p.muted) } })
+    }
+}
+
+
+@Composable
+private fun CertificateScanSelection(c: CertCatalog, selected: Set<String>, p: NavPalette, lang: UiLanguage,
+    busy: Boolean, onChange: (Set<String>) -> Unit, modifier: Modifier = Modifier) {
+    val groups = certScanGroups(c)
+    val all = groups.flatMap { it.ids }.toSet()
+    val colors = CheckboxDefaults.colors(checkedColor = NavTodayVisualTokens.accentInk(p.dark), uncheckedColor = p.muted)
+    fun state(ids: Set<String>) = when {
+        ids.isNotEmpty() && selected.containsAll(ids) -> ToggleableState.On
+        ids.any { it in selected } -> ToggleableState.Indeterminate
+        else -> ToggleableState.Off
+    }
+    LazyColumn(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(bottom = 12.dp)) {
+        item(key = "all-scans") {
+            Row(Modifier.fillMaxWidth().personalNoteCard(p, NavEventLayout.cardRadius)
+                .glassClickable { if (!busy) onChange(certToggleScanGroup(selected, all)) }.padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                TriStateCheckbox(state(all), onClick = null, enabled = !busy, colors = colors)
+                Spacer(Modifier.width(10.dp))
+                Text(localized("Все категории", "All categories", lang), color = p.text,
+                    modifier = Modifier.weight(1f), fontWeight = FontWeight.Medium)
+                Text("${selected.intersect(all).size}/${all.size}", color = p.muted, fontSize = 12.sp)
+            }
+        }
+        groups.forEach { group ->
+            item(key = "category-" + group.category.id) {
+                Row(Modifier.fillMaxWidth().personalNoteCard(p, NavEventLayout.cardRadius)
+                    .glassClickable { if (!busy) onChange(certToggleScanGroup(selected, group.ids)) }.padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    TriStateCheckbox(state(group.ids), onClick = null, enabled = !busy, colors = colors)
+                    Spacer(Modifier.width(10.dp))
+                    Text(certCategoryName(group.category, lang), color = p.text,
+                        modifier = Modifier.weight(1f), fontWeight = FontWeight.Medium)
+                    Text("${selected.intersect(group.ids).size}/${group.ids.size}", color = p.muted, fontSize = 12.sp)
+                }
+            }
+            items(group.documents, key = { "scan-" + it.id }) { doc ->
+                Row(Modifier.fillMaxWidth().padding(start = 16.dp).personalNoteCard(p, NavEventLayout.cardRadius)
+                    .glassClickable { if (!busy) onChange(certToggleScanGroup(selected, setOf(doc.id))) }.padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(doc.id in selected, onCheckedChange = null, enabled = !busy, colors = colors)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(doc.title, color = p.text)
+                        Text(localized("Файлов: ", "Files: ", lang) + doc.attachments.size, color = p.muted, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
     }
 }
 

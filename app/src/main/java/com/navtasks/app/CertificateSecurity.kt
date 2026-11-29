@@ -72,7 +72,8 @@ class CertificateShareProvider : FileProvider(R.xml.navtasks_certificate_share_p
     }
 }
 internal fun certShareIntent(context: Context, store: CertificateStore, docs: List<SeaCertificate>, lang: UiLanguage): Intent {
-    val attachments = docs.flatMap { it.attachments }
+    val files = certScanFiles(docs)
+    val attachments = files.map { it.attachment }
     require(attachments.isNotEmpty())
     val cache = File(context.cacheDir, "certificate-share")
     cache.mkdirs()
@@ -80,11 +81,9 @@ internal fun certShareIntent(context: Context, store: CertificateStore, docs: Li
     val session = File(cache, certId()).apply { check(mkdirs()) }
     try {
         val uris = ArrayList<Uri>()
-        for (a in attachments) {
-            val dir = File(session, a.id).apply { check(mkdirs()) }
-            val extension = when (a.mime) { "application/pdf" -> ".pdf"; "image/png" -> ".png"; else -> ".jpg" }
-            val name = a.name.replace(Regex("[^\\p{L}\\p{N} ._-]"), "_").trim('.',' ').take(150).ifBlank { "Document" }
-            val target = File(dir, if (name.endsWith(extension, true)) name else name + extension)
+        for (file in files) {
+            val a = file.attachment
+            val target = File(session, file.name)
             store.verified(a).copyTo(target, overwrite = false)
             uris.add(FileProvider.getUriForFile(context, context.packageName + ".certificate.fileprovider", target))
         }
