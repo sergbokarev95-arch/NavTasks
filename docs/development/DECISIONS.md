@@ -74,3 +74,5 @@
 - Owner-approved temporary screenshot exception for numbered beta APKs only (2026-11-30). Stable must restore FLAG_SECURE automatically, fail closed for unknown versions, preserve unrelated secure flags; no biometric or storage changes. Use dummy or redacted screenshots only.
 
 - Owner-approved certificate transfer revision (2026-11-30): ordinary backup/restore without mandatory password, explicit warning for unencrypted archive, original attachment sharing to crewing separate from archive transfer. Older encrypted backups continue to require original password. Remove category management screen from settings; keep existing data and built-in category catalogue. Biometric protection unchanged.
+
+- Crewing export: separate from NavTasks backup. Select individual certificates, entire categories or all categories, only documents with attachments. Export original scans (PDF/JPEG/PNG) via share or plain scans-only ZIP, without catalogue fields/password; safe unique filenames based on certificate titles. No changes to backup restore or certificate editor in this step.
