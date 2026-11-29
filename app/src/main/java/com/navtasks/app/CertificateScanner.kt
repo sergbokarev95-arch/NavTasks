@@ -51,14 +51,14 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-private data class ScanFrame(val quad: ScanQuad?, val aspect: Float)
+private data class ScanFrame(val quad: ScanQuad?, val aspect: Float, val timestamp: Long = 0L)
 private data class ScanShot(val bitmap: Bitmap, val detected: ScanQuad?)
 private fun scanFrame(image: ImageProxy): ScanFrame {
     val plane = image.planes[0]; val buffer = plane.buffer
     val gray = certScanGray(image.width, image.height, image.imageInfo.rotationDegrees) { x,y ->
         buffer.get(y*plane.rowStride+x*plane.pixelStride).toInt() and 255
     }
-    return ScanFrame(detectScanQuad(gray), gray.aspect)
+    return ScanFrame(detectScanQuad(gray), gray.aspect, SystemClock.elapsedRealtime())
 }
 private fun scanDecode(jpeg: ByteArray, rotation: Int): ScanShot {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -165,7 +165,7 @@ internal fun CertificateScanner(p: NavPalette,lang: UiLanguage,onClose: ()->Unit
                     val jpeg=try { val b=image.planes[0].buffer; ByteArray(b.remaining()).also{b.get(it)} }
                         catch(_:Exception){null} finally { image.close() }
                     scope.launch {
-                        val result=withContext(Dispatchers.Default){runCatching{scanDecode(jpeg ?: error("Empty capture"),rotation)}}
+                        val result=withContext(Dispatchers.Default){runCatching{scanDecode(jpeg ?: throw IllegalStateException("Empty capture"),rotation)}}
                         taking=false
                         result.onSuccess{ s -> quad=s.detected ?: fullScanQuad(); shot=s }.onFailure{error=true;stability.reset()}
                     }
@@ -237,7 +237,7 @@ internal fun CertificateScanner(p: NavPalette,lang: UiLanguage,onClose: ()->Unit
                 if(serial==focusSerial){
                     focusing=false
                     val focused=runCatching{future.get().isFocusSuccessful}.getOrDefault(false)
-                    if(focused && auto && !taking && shot==null && sameScanQuad(candidate,frame.quad,.04f)) take()
+                    if(focused && auto && !taking && shot==null && SystemClock.elapsedRealtime()-frame.timestamp < 450 && sameScanQuad(candidate,frame.quad,.04f)) take()
                     else stability.reset()
                 }
             },main)

@@ -83,6 +83,16 @@ internal class CertificateStore(context: Context) {
             CertAttachment(id, name, mime(f), f.length(), hash(f))
         } catch (e: Throwable) { f.delete(); throw e }
     }
+    fun importScan(bitmap: android.graphics.Bitmap, page: Int): CertAttachment = synchronized(lock) {
+        ensure()
+        val id = certId()
+        val f = blob(id)
+        try {
+            f.outputStream().use { check(bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 94, it)) }
+            require(f.length() in 1..(32L * 1024 * 1024))
+            CertAttachment(id, "Scan-$page.jpg", mime(f), f.length(), hash(f))
+        } catch (e: Throwable) { f.delete(); throw e }
+    }
     fun discardUnreferenced(ids: Collection<String>) = synchronized(lock) {
         val used = read().documents.flatMap { it.attachments }.map { it.id }.toSet()
         ids.filterNot { it in used }.forEach { blob(it).delete() }
@@ -91,6 +101,7 @@ internal class CertificateStore(context: Context) {
         val before = read()
         d.attachments.forEach { verified(it) }
         val old = before.documents.firstOrNull { it.id == d.id }
+        require(old?.templateId == d.templateId || !certTemplateDuplicate(d, before.documents))
         val next = before.copy(documents = before.documents.filterNot { it.id == d.id } + d)
         write(next)
         old?.attachments?.filterNot { a -> d.attachments.any { it.id == a.id } }?.forEach { blob(it.id).delete() }

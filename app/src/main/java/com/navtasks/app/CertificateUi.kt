@@ -33,6 +33,10 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 
 @Composable
 private fun certStatusText(d: SeaCertificate, day: LocalDate, lang: UiLanguage): String = when (certStatus(d, day)) {
@@ -80,6 +84,10 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
     var catalog by remember { mutableStateOf<CertCatalog?>(null) }
     var editor by remember { mutableStateOf<SeaCertificate?>(null) }
     var original by remember { mutableStateOf<SeaCertificate?>(null) }
+    var settingsOpen by remember { mutableStateOf(false) }
+    var scannerOpen by remember { mutableStateOf(false) }
+    var indefiniteConfirmed by remember { mutableStateOf(false) }
+    var customTitleMode by remember { mutableStateOf(false) }
     var staged by remember { mutableStateOf(emptyList<String>()) }
     var detailId by remember { mutableStateOf<String?>(null) }
     var preview by remember { mutableStateOf<CertAttachment?>(null) }
@@ -167,7 +175,7 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
     fun cancelEditor() {
         if (busy) return
         val ids = staged
-        editor = null; original = null; staged = emptyList()
+        editor = null; original = null; staged = emptyList(); scannerOpen = false
         scope.launch(Dispatchers.IO) { runCatching { store.discardUnreferenced(ids) } }
     }
     fun share(docs: List<SeaCertificate>) {
@@ -224,6 +232,26 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
     val c = catalog
     val d = c?.documents?.firstOrNull { it.id == detailId }
     val day = LocalDate.now()
+    if (unlocked && scannerOpen && editor != null) {
+        CertificateScanner(p, lang, onClose = { scannerOpen = false }, onScanned = { bitmap ->
+            scannerOpen = false
+            if (!busy && editor != null && editor!!.attachments.size < 50) {
+                busy = true; error = false
+                scope.launch {
+                    val result = withContext(NonCancellable + Dispatchers.IO) {
+                        try { runCatching { store.importScan(bitmap, editor!!.attachments.size + 1) } }
+                        finally { bitmap.recycle() }
+                    }
+                    busy = false
+                    result.onSuccess { file ->
+                        staged = staged + file.id
+                        editor = editor?.copy(attachments = editor!!.attachments + file)
+                    }.onFailure { error = true }
+                }
+            } else bitmap.recycle()
+        })
+        return
+    }
     fun navigateBack() {
         if (busy) return
         when {
@@ -232,13 +260,19 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
             preview != null -> preview = null
             detailId != null -> detailId = null
             categoriesOpen -> categoriesOpen = false
+            settingsOpen -> settingsOpen = false
             selecting -> { selecting = false; selected = emptySet() }
             search -> { search = false; query = "" }
             else -> onBack()
         }
     }
     BackHandler { navigateBack() }
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+    val backdrop = if (android.os.Build.VERSION.SDK_INT >= 33) rememberLayerBackdrop() else null
+    val hazeState = remember { HazeState() }
+    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)) {
+    NavGlassBackdrop(p)
+    Column(Modifier.fillMaxSize().hazeSource(hazeState).padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             ReferenceLiquidGlassAction(p, "back", localized("Назад", "Back", lang)) { navigateBack() }
@@ -246,18 +280,18 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
                 preview != null -> localized("Документ", "Document", lang)
                 d != null -> localized("Сертификат", "Certificate", lang)
                 categoriesOpen -> localized("Категории", "Categories", lang)
+                settingsOpen -> localized("Настройки сертификатов", "Certificate settings", lang)
                 else -> localized("Мои сертификаты", "My certificates", lang)
             }, color = p.text, fontSize = 20.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
             if (unlocked && c != null && !busy && preview == null) {
                 if (d != null) ReferenceLiquidGlassAction(p, "edit", localized("Изменить", "Edit", lang)) {
                     original = d; editor = d; staged = emptyList()
-                } else if (categoriesOpen) ReferenceLiquidGlassAction(p, "plus", localized("Категория", "Category", lang)) {
-                    categoryEdit = CertCategory()
-                } else {
+                    indefiniteConfirmed = d.expiry == null
+                    customTitleMode = d.templateId == null
+                } else if (!categoriesOpen && !settingsOpen) {
                     ReferenceLiquidGlassAction(p, "search", localized("Поиск", "Search", lang)) { search = !search; if (!search) query = "" }
-                    ReferenceLiquidGlassAction(p, "plus", localized("Добавить", "Add", lang)) {
-                        original = null; staged = emptyList()
-                        editor = SeaCertificate(category = categoryFilter?.takeIf { id -> c.categories.any { it.id == id } } ?: c.categories.last().id)
+                    ReferenceLiquidGlassAction(p, "settings", localized("Настройки сертификатов", "Certificate settings", lang)) {
+                        settingsOpen = true; selecting = false; selected = emptySet()
                     }
                 }
             }
@@ -301,7 +335,7 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
                 Spacer(Modifier.height(24.dp))
             }
         } else if (categoriesOpen) {
-            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 90.dp)) {
                 items(c.categories, key = { it.id }) { cat ->
                     Row(Modifier.fillMaxWidth().personalNoteCard(p, 18.dp).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(certCategoryName(cat, lang), color = p.text, modifier = Modifier.weight(1f))
@@ -312,6 +346,28 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
                             Text(localized("Удалить", "Delete", lang), color = p.systemRed)
                         }
                     }
+                }
+            }
+        } else if (settingsOpen) {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                ReferenceManualPanel(p) {
+                    NavEventSwitchRow(localized("Защита биометрией / PIN", "Biometric / device PIN lock", lang), lock, p) { if (!busy) auth(it) }
+                    Text(localized("При входе автоматически проверяется личность.", "Automatically authenticate on entry.", lang), color = p.muted, fontSize = 12.sp)
+                }
+                ReferenceManualPanel(p) {
+                    NavEventValueRow(localized("Категории", "Categories", lang), c.categories.size.toString(), p, chevron = true) { if (!busy) categoriesOpen = true }
+                }
+                ReferenceManualPanel(p) {
+                    Text(localized("Резервная копия", "Backup", lang), color = p.text, fontWeight = FontWeight.Medium)
+                    NavSettingsAction(localized("Защищённый экспорт", "Encrypted backup", lang), p, enabled = !busy) {
+                        backupMode = "export"; pass = ""; passConfirm = ""
+                    }
+                    NavEventDivider(p)
+                    NavSettingsAction(localized("Импорт архива", "Restore backup", lang), p, enabled = !busy) {
+                        backupMode = "restore"; pass = ""; passConfirm = ""
+                    }
+                    Text(localized("Документы не входят в обмен судовых профилей. Хранятся локально.",
+                        "Documents are local and excluded from vessel profile exchange.", lang), color = p.muted, fontSize = 12.sp)
                 }
             }
         } else {
@@ -341,8 +397,7 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(onClick = { categoriesOpen = true }, enabled = !busy) { Text(localized("Категории", "Categories", lang), color = p.text) }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = { selecting = !selecting; selected = emptySet() }, enabled = !busy) {
                     Text(if (selecting) localized("Отмена", "Cancel", lang) else localized("Выбрать", "Select", lang), color = p.text)
                 }
@@ -351,7 +406,7 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
                 enabled = !busy && c.documents.any { it.id in selected && it.attachments.isNotEmpty() }, accent = true) { share(c.documents.filter { it.id in selected }) }
             LazyColumn(Modifier.weight(1f).revealSearchOnSettledTopPull(listState, search) { search = true }
                 .dismissSearchImeOnResultsGesture(search), state = listState,
-                verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 20.dp)) {
+                verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 90.dp)) {
                 if (filtered.isEmpty()) item { Text(localized("Нет документов", "No documents", lang), color = p.muted, modifier = Modifier.padding(12.dp)) }
                 items(filtered, key = { it.id }) { doc ->
                     Row(Modifier.fillMaxWidth().personalNoteCard(p, NavEventLayout.cardRadius)
@@ -372,29 +427,35 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
                         NavGlassGlyph("chevron-right", p.muted, Modifier.size(17.dp))
                     }
                 }
-                item {
-                    ReferenceManualPanel(p) {
-                        NavEventSwitchRow(localized("Защита биометрией / PIN устройства", "Biometric / device PIN lock", lang), lock, p) { auth(it) }
-                        NavEventDivider(p)
-                        NavSettingsAction(localized("Защищённый экспорт", "Encrypted backup", lang), p, enabled = !busy) {
-                            backupMode = "export"; pass = ""; passConfirm = ""
-                        }
-                        NavSettingsAction(localized("Импорт архива", "Restore backup", lang), p, enabled = !busy) {
-                            backupMode = "restore"; pass = ""; passConfirm = ""
-                        }
-                        Text(localized("Не входит в обмен судовых профилей. Хранится только на устройстве.",
-                            "Excluded from vessel profile exchange. Stored on this device.", lang), color = p.muted, fontSize = 12.sp)
-                    }
-                }
             }
         }
+    }
+    } // Capture original page, never the floating action itself.
+    if (unlocked && c != null && !busy && d == null && preview == null &&
+        editor == null && !selecting && (!settingsOpen || categoriesOpen)) {
+        val add: () -> Unit = {
+            if (categoriesOpen) categoryEdit = CertCategory()
+            else {
+                original = null; staged = emptyList()
+                indefiniteConfirmed = false; customTitleMode = false
+                editor = SeaCertificate(category = "")
+            }
+        }
+        Box(Modifier.align(Alignment.BottomEnd).padding(end = 19.dp, bottom = 16.dp)) {
+            if (backdrop != null) NavLiquidGlassAddButton(p, backdrop, add)
+            else NavGlassAddButton(p, hazeState, add)
+        }
+    }
     }
     if (!unlocked) return
     if (c != null && editor != null) {
         val draft = editor!!
-        CertificateEditor(draft, original, c.categories, p, lang, busy, error,
+        CertificateEditor(draft, original, c.categories, c.documents, p, lang, busy, error,
+            indefiniteConfirmed = indefiniteConfirmed, onIndefinite = { indefiniteConfirmed = it },
+            customTitleMode = customTitleMode, onCustomTitle = { customTitleMode = it },
             onChange = { editor = it }, onDismiss = { cancelEditor() },
             onAdd = { addFiles.launch(arrayOf("application/pdf", "image/jpeg", "image/png")) },
+            onScan = { scannerOpen = true },
             onSave = {
                 val unused = staged.filterNot { id -> draft.attachments.any { it.id == id } }
                 mutate({ store.save(draft).also { runCatching { store.discardUnreferenced(unused) } } }) {
@@ -445,25 +506,70 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
 
 @Composable
 private fun CertificateEditor(d: SeaCertificate, original: SeaCertificate?, categories: List<CertCategory>,
-    p: NavPalette, lang: UiLanguage, busy: Boolean, error: Boolean, onChange: (SeaCertificate) -> Unit,
-    onDismiss: () -> Unit, onAdd: () -> Unit, onSave: () -> Unit) {
+    documents: List<SeaCertificate>, p: NavPalette, lang: UiLanguage, busy: Boolean, error: Boolean,
+    indefiniteConfirmed: Boolean, onIndefinite: (Boolean) -> Unit,
+    customTitleMode: Boolean, onCustomTitle: (Boolean) -> Unit, onChange: (SeaCertificate) -> Unit,
+    onDismiss: () -> Unit, onAdd: () -> Unit, onScan: () -> Unit, onSave: () -> Unit) {
     var dateMode by remember { mutableStateOf<String?>(null) }
     var custom by remember { mutableStateOf("") }
     var categoryMenu by remember { mutableStateOf(false) }
-    var indefiniteConfirmed by remember(d.id) { mutableStateOf(original != null && original.expiry == null) }
-    val valid = d.title.isNotBlank() && (d.expiry != null || indefiniteConfirmed) && (d.issued == null || d.expiry == null || d.issued <= d.expiry)
+    var typeMenu by remember { mutableStateOf(false) }
+    val category = categories.firstOrNull { it.id == d.category }
+    val duplicate = certTemplateDuplicate(d, documents) && original?.templateId != d.templateId
+    val valid = category != null && !duplicate && d.title.isNotBlank() &&
+        (d.expiry != null || indefiniteConfirmed) && (d.issued == null || d.expiry == null || d.issued <= d.expiry)
     ReferenceEditorSheet(p, lang, localized("Сертификат", "Certificate", lang), !busy && valid && d != original, onDismiss, onSave) {
         if (error) Text(localized("Не удалось добавить или сохранить файл.", "Could not add or save the file.", lang), color = p.systemRed)
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = NavTodayVisualTokens.accentInk(p.dark))
-        ReferenceField(localized("Название", "Title", lang), d.title, { onChange(d.copy(title = it.take(300))) }, p)
         ReferenceManualPanel(p) {
             Box {
-                NavEventValueRow(localized("Категория", "Category", lang), categories.firstOrNull { it.id == d.category }?.let { certCategoryName(it, lang) }.orEmpty(), p, chevron = true) { categoryMenu = true }
+                NavEventValueRow(localized("Категория", "Category", lang), category?.let { certCategoryName(it, lang) }
+                    ?: localized("Выбрать", "Select", lang), p, chevron = true) { if (!busy) categoryMenu = true }
                 NavPopoverMenu(p, categoryMenu, { categoryMenu = false }, neutralStyle = true) {
-                    categories.forEach { cat -> NavPopoverAction(certCategoryName(cat, lang), p) { onChange(d.copy(category = cat.id)); categoryMenu = false } }
+                    categories.forEach { cat ->
+                        NavPopoverAction(certCategoryName(cat, lang), p, selected = cat.id == d.category) {
+                            if (cat.id != d.category) {
+                                if (original == null) {
+                                    onChange(d.copy(category = cat.id, title = "", templateId = null))
+                                    onCustomTitle(false)
+                                } else {
+                                    onChange(d.copy(category = cat.id, templateId = null))
+                                    onCustomTitle(true)
+                                }
+                            }
+                            categoryMenu = false
+                        }
+                    }
+                }
+            }
+            if (category != null) {
+                NavEventDivider(p)
+                Box {
+                    NavEventValueRow(localized("Документ", "Document", lang),
+                        certTemplates.firstOrNull { it.id == d.templateId }?.label(lang)
+                            ?: if (customTitleMode) localized("Свой документ", "Custom document", lang) else localized("Выбрать", "Select", lang),
+                        p, chevron = true) { if (!busy) typeMenu = true }
+                    NavPopoverMenu(p, typeMenu, { typeMenu = false }, neutralStyle = true) {
+                        certTemplates.filter { it.category == category.id }.forEach { template ->
+                            val used = certTemplateUsed(template, documents, d.id)
+                            NavPopoverAction(template.label(lang) + if (used) localized(" · Добавлен", " · Added", lang) else "",
+                                p, selected = d.templateId == template.id, enabled = !used) {
+                                onChange(d.copy(title = template.label(lang), templateId = template.id))
+                                onCustomTitle(false); typeMenu = false
+                            }
+                        }
+                        NavPopoverDivider(p)
+                        NavPopoverAction(localized("Свой документ", "Custom document", lang), p, selected = customTitleMode) {
+                            onChange(d.copy(title = if (d.templateId != null) "" else d.title, templateId = null))
+                            onCustomTitle(true); typeMenu = false
+                        }
+                    }
                 }
             }
         }
+        if (duplicate) Text(localized("Этот документ уже добавлен.", "This document has already been added.", lang), color = p.systemRed)
+        if (category != null && (customTitleMode || d.templateId != null)) {
+        if (customTitleMode) ReferenceField(localized("Название", "Title", lang), d.title, { onChange(d.copy(title = it.take(300))) }, p)
         ReferenceField(localized("Номер сертификата", "Certificate number", lang), d.number, { onChange(d.copy(number = it.take(300))) }, p)
         ReferenceField(localized("Кем выдан", "Issued by", lang), d.issuer, { onChange(d.copy(issuer = it.take(300))) }, p)
         ReferenceManualPanel(p) {
@@ -471,7 +577,7 @@ private fun CertificateEditor(d: SeaCertificate, original: SeaCertificate?, cate
             if (d.issued != null) NavEventActionRow(localized("Очистить дату выдачи", "Clear issue date", lang), p) { onChange(d.copy(issued = null)) }
             NavEventDivider(p)
             NavEventSwitchRow(localized("Бессрочный", "No expiry", lang), d.expiry == null && indefiniteConfirmed, p) {
-                indefiniteConfirmed = it
+                onIndefinite(it)
                 if (it) onChange(d.copy(expiry = null)) else dateMode = "expiry"
             }
             if (d.expiry != null || !indefiniteConfirmed) NavEventValueRow(localized("Действует до", "Expiry date", lang), d.expiry?.let { navDate(it, lang, true) } ?: localized("Указать", "Select", lang), p, chevron = true) { dateMode = "expiry" }
@@ -505,13 +611,17 @@ private fun CertificateEditor(d: SeaCertificate, original: SeaCertificate?, cate
                     TextButton(enabled = !busy, onClick = { onChange(d.copy(attachments = d.attachments.filterNot { it.id == a.id })) }) { Text(localized("Убрать", "Remove", lang), color = p.systemRed) }
                 }
             }
-            NavSettingsAction(localized("Добавить файлы", "Add files", lang), p, enabled = !busy && d.attachments.size < 50, accent = true, onClick = onAdd)
+            NavSettingsAction(localized("Сканировать документ", "Scan document", lang), p, enabled = !busy && d.attachments.size < 50, accent = true, onClick = onScan)
+            NavEventDivider(p)
+            NavSettingsAction(localized("Добавить файлы", "Add files", lang), p, enabled = !busy && d.attachments.size < 50, onClick = onAdd)
         }
         ReferenceField(localized("Комментарии", "Notes", lang), d.notes, { onChange(d.copy(notes = it.take(10000))) }, p, multiline = true)
+        }
     }
     dateMode?.let { mode ->
         NavDateWheelDialog(if (mode == "issued") d.issued ?: LocalDate.now() else d.expiry ?: LocalDate.now(), p, lang,
             onDismiss = { dateMode = null }, onSelected = {
+                if (mode == "expiry") onIndefinite(false)
                 onChange(if (mode == "issued") d.copy(issued = it) else d.copy(expiry = it)); dateMode = null
             })
     }

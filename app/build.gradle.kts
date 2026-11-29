@@ -16,7 +16,7 @@ android {
         applicationId = "com.navtasks.app"
         minSdk = 31
         targetSdk = 36
-        versionCode = 350
+        versionCode = 352
         versionName = "1.3.0"
     }
 
@@ -43,7 +43,7 @@ android {
         release {
             isMinifyEnabled = false
             // Personal certificate vault opt-in beta; stable OTA remains 1.2.0.
-            versionNameSuffix = "-beta.2"
+            versionNameSuffix = "-beta.3"
             // Same package ID and original signature; in-place install preserves data.
             // Same package as the installed, long-lived signed Beta. Android
             // does not migrate private app data across different package IDs.
@@ -78,6 +78,11 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.pdf:pdf-viewer-fragment:1.0.0-beta01")
     implementation("androidx.core:core:1.16.0")
+    // Local camera capture; no cloud document scanner or downloaded models.
+    implementation("androidx.camera:camera-core:1.4.2")
+    implementation("androidx.camera:camera-camera2:1.4.2")
+    implementation("androidx.camera:camera-lifecycle:1.4.2")
+    implementation("androidx.camera:camera-view:1.4.2")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.foundation:foundation")
