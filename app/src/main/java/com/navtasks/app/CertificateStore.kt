@@ -127,7 +127,7 @@ internal class CertificateStore(context: Context) {
         val next = before.copy(categories = before.categories.filterNot { it.id == id })
         write(next); next
     }
-    fun exportBackup(output: OutputStream, password: CharArray) = synchronized(lock) {
+    fun exportBackup(output: OutputStream, password: CharArray? = null) = synchronized(lock) {
         ensure()
         val c = read()
         val temp = File.createTempFile("certificate-", ".zip", root)
@@ -140,16 +140,25 @@ internal class CertificateStore(context: Context) {
                     verified(a).inputStream().use { it.copyTo(z) }; z.closeEntry()
                 }
             }
-            temp.inputStream().use { CertBackupCipher.encrypt(it, output, password) }
-        } finally { temp.delete(); password.fill('\u0000') }
+            temp.inputStream().use { input ->
+                if (password == null) input.copyTo(output) else CertBackupCipher.encrypt(input, output, password)
+            }
+        } finally { temp.delete(); password?.fill('\u0000') }
     }
-    /** Add copies, never replace an existing record. Authenticate entire backup before parsing. */
-    fun restoreBackup(input: InputStream, password: CharArray): CertCatalog = synchronized(lock) {
+    /** Add copies, never replace existing records. Validate ZIP structure and every restored attachment. Legacy encrypted archives still authenticate before parsing. */
+    fun restoreBackup(input: InputStream, password: CharArray? = null): CertCatalog = synchronized(lock) {
         ensure()
         val temp = File.createTempFile("certificate-", ".zip", root)
         val created = mutableListOf<String>()
         try {
-            temp.outputStream().use { CertBackupCipher.decrypt(input, it, password) }
+            val (format, source) = openCertBackup(input)
+            temp.outputStream().use { out ->
+                when (format) {
+                    CertBackupFormat.PLAIN_ZIP -> copyBounded(source, out, 540L * 1024 * 1024)
+                    CertBackupFormat.ENCRYPTED -> CertBackupCipher.decrypt(source, out, requireNotNull(password))
+                    CertBackupFormat.UNKNOWN -> error("Unknown certificate archive")
+                }
+            }
             ZipFile(temp).use { z ->
                 val entries = z.entries().toList()
                 require(entries.size <= 2001 && entries.map { it.name }.distinct().size == entries.size)
@@ -184,6 +193,6 @@ internal class CertificateStore(context: Context) {
                 return@synchronized next
             }
         } catch (e: Throwable) { created.forEach { blob(it).delete() }; throw e }
-        finally { temp.delete(); password.fill('\u0000') }
+        finally { temp.delete(); password?.fill('\u0000') }
     }
 }

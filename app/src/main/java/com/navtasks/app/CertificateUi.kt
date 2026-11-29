@@ -95,15 +95,12 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
     var query by remember { mutableStateOf("") }
     var search by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
-    var categoriesOpen by remember { mutableStateOf(false) }
-    var categoryEdit by remember { mutableStateOf<CertCategory?>(null) }
     var deleteDoc by remember { mutableStateOf<String?>(null) }
-    var deleteCat by remember { mutableStateOf<String?>(null) }
     var selecting by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(emptySet<String>()) }
     var backupMode by remember { mutableStateOf<String?>(null) }
     var pass by remember { mutableStateOf("") }
-    var passConfirm by remember { mutableStateOf("") }
+    var legacyRestoreUri by remember { mutableStateOf<android.net.Uri?>(null) }
     val activity = certActivity(context)
     DisposableEffect(activity) {
         val window = activity?.window
@@ -211,24 +208,40 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
             }
         }
     }
-    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        val password = pass.toCharArray(); pass = ""; passConfirm = ""; backupMode = null
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        backupMode = null
         if (uri != null) {
             busy = true; error = false
             scope.launch {
                 val result = withContext(NonCancellable + Dispatchers.IO) {
-                    runCatching { context.contentResolver.openOutputStream(uri, "w")!!.use { store.exportBackup(it, password) } }
+                    runCatching { context.contentResolver.openOutputStream(uri, "w")!!.use { store.exportBackup(it) } }
                 }
-                password.fill('\u0000'); busy = false; error = result.isFailure
+                busy = false; error = result.isFailure
             }
-        } else password.fill('\u0000')
+        }
+    }
+    fun restoreArchive(uri: android.net.Uri, password: CharArray? = null) {
+        mutate({ try {
+            context.contentResolver.openInputStream(uri)!!.use { store.restoreBackup(it, password) }
+        } finally { password?.fill('\u0000') } })
     }
     val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val password = pass.toCharArray(); pass = ""; passConfirm = ""; backupMode = null
-        if (uri != null) mutate({ try {
-            context.contentResolver.openInputStream(uri)!!.use { store.restoreBackup(it, password) }
-        } finally { password.fill('\u0000') } })
-        else password.fill('\u0000')
+        if (uri != null && !busy) {
+            busy = true; error = false
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching { context.contentResolver.openInputStream(uri)!!.use { inspectCertBackup(it) } }
+                }
+                busy = false
+                result.onSuccess { format ->
+                    when (format) {
+                        CertBackupFormat.PLAIN_ZIP -> restoreArchive(uri)
+                        CertBackupFormat.ENCRYPTED -> { legacyRestoreUri = uri; pass = ""; backupMode = "legacy" }
+                        CertBackupFormat.UNKNOWN -> error = true
+                    }
+                }.onFailure { error = true }
+            }
+        }
     }
     val c = catalog
     val d = c?.documents?.firstOrNull { it.id == detailId }
@@ -260,7 +273,6 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
             editor != null -> cancelEditor()
             preview != null -> preview = null
             detailId != null -> detailId = null
-            categoriesOpen -> categoriesOpen = false
             settingsOpen -> settingsOpen = false
             selecting -> { selecting = false; selected = emptySet() }
             search -> { search = false; query = "" }
@@ -280,7 +292,6 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
             Text(when {
                 preview != null -> localized("Документ", "Document", lang)
                 d != null -> localized("Сертификат", "Certificate", lang)
-                categoriesOpen -> localized("Категории", "Categories", lang)
                 settingsOpen -> localized("Настройки сертификатов", "Certificate settings", lang)
                 else -> localized("Мои сертификаты", "My certificates", lang)
             }, color = p.text, fontSize = 20.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
@@ -289,7 +300,7 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
                     original = d; editor = d; staged = emptyList()
                     indefiniteConfirmed = d.expiry == null
                     customTitleMode = d.templateId == null
-                } else if (!categoriesOpen && !settingsOpen) {
+                } else if (!settingsOpen) {
                     ReferenceLiquidGlassAction(p, "search", localized("Поиск", "Search", lang)) { search = !search; if (!search) query = "" }
                     ReferenceLiquidGlassAction(p, "settings", localized("Настройки сертификатов", "Certificate settings", lang)) {
                         settingsOpen = true; selecting = false; selected = emptySet()
@@ -335,20 +346,6 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
                 }
                 Spacer(Modifier.height(24.dp))
             }
-        } else if (categoriesOpen) {
-            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 90.dp)) {
-                items(c.categories, key = { it.id }) { cat ->
-                    Row(Modifier.fillMaxWidth().personalNoteCard(p, 18.dp).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(certCategoryName(cat, lang), color = p.text, modifier = Modifier.weight(1f))
-                        ReferenceLiquidGlassAction(p, "edit", localized("Изменить", "Edit", lang)) {
-                            categoryEdit = cat.copy(title = certCategoryName(cat, lang))
-                        }
-                        TextButton(onClick = { deleteCat = cat.id }, enabled = c.categories.size > 1 && c.documents.none { it.category == cat.id }) {
-                            Text(localized("Удалить", "Delete", lang), color = p.systemRed)
-                        }
-                    }
-                }
-            }
         } else if (settingsOpen) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 ReferenceManualPanel(p) {
@@ -356,19 +353,16 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
                     Text(localized("При входе автоматически проверяется личность.", "Automatically authenticate on entry.", lang), color = p.muted, fontSize = 12.sp)
                 }
                 ReferenceManualPanel(p) {
-                    NavEventValueRow(localized("Категории", "Categories", lang), c.categories.size.toString(), p, chevron = true) { if (!busy) categoriesOpen = true }
-                }
-                ReferenceManualPanel(p) {
                     Text(localized("Резервная копия", "Backup", lang), color = p.text, fontWeight = FontWeight.Medium)
-                    NavSettingsAction(localized("Защищённый экспорт", "Encrypted backup", lang), p, enabled = !busy) {
-                        backupMode = "export"; pass = ""; passConfirm = ""
+                    NavSettingsAction(localized("Экспорт архива", "Export backup", lang), p, enabled = !busy) {
+                        backupMode = "export"
                     }
                     NavEventDivider(p)
                     NavSettingsAction(localized("Импорт архива", "Restore backup", lang), p, enabled = !busy) {
-                        backupMode = "restore"; pass = ""; passConfirm = ""
+                        restore.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
                     }
-                    Text(localized("Документы не входят в обмен судовых профилей. Хранятся локально.",
-                        "Documents are local and excluded from vessel profile exchange.", lang), color = p.muted, fontSize = 12.sp)
+                    Text(localized("Перенос всех сертификатов и вложений на другое устройство. Архив не защищён паролем.",
+                        "Transfer all certificates and attachments to another device. The archive is not password protected.", lang), color = p.muted, fontSize = 12.sp)
                 }
             }
         } else {
@@ -399,8 +393,11 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = { selecting = !selecting; selected = emptySet() }, enabled = !busy) {
-                    Text(if (selecting) localized("Отмена", "Cancel", lang) else localized("Выбрать", "Select", lang), color = p.text)
+                if (selecting) TextButton(onClick = {
+                    selected = c.documents.filter { it.attachments.isNotEmpty() }.map { it.id }.toSet()
+                }, enabled = !busy) { Text(localized("Выбрать все", "Select all", lang), color = p.text) }
+                TextButton(onClick = { selecting = !selecting; selected = emptySet() }, enabled = !busy && (selecting || c.documents.any { it.attachments.isNotEmpty() })) {
+                    Text(if (selecting) localized("Отмена", "Cancel", lang) else localized("Отправить документы", "Share documents", lang), color = p.text)
                 }
             }
             if (selecting) NavSettingsAction(localized("Отправить выбранные: ", "Share selected: ", lang) + selected.size, p,
@@ -433,14 +430,11 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
     }
     } // Capture original page, never the floating action itself.
     if (unlocked && c != null && !busy && d == null && preview == null &&
-        editor == null && !selecting && (!settingsOpen || categoriesOpen)) {
+        editor == null && !selecting && !settingsOpen) {
         val add: () -> Unit = {
-            if (categoriesOpen) categoryEdit = CertCategory()
-            else {
-                original = null; staged = emptyList()
-                indefiniteConfirmed = false; customTitleMode = false
-                editor = SeaCertificate(category = "")
-            }
+            original = null; staged = emptyList()
+            indefiniteConfirmed = false; customTitleMode = false
+            editor = SeaCertificate(category = "")
         }
         Box(Modifier.align(Alignment.BottomEnd).padding(end = 19.dp, bottom = 16.dp)) {
             if (backdrop != null) NavLiquidGlassAddButton(p, backdrop, add)
@@ -464,44 +458,46 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
                 }
             })
     }
-    categoryEdit?.let { cat ->
-        NavGlassAlertDialog(p, neutralSurface = true, neutralActions = true, onDismissRequest = { categoryEdit = null },
-            title = { Text(localized("Категория", "Category", lang)) },
-            text = { ReferenceField(localized("Название", "Name", lang), cat.title, { categoryEdit = cat.copy(title = it.take(200)) }, p) },
-            confirmButton = { TextButton(enabled = !busy && cat.title.isNotBlank(), onClick = {
-                mutate({ store.saveCategory(cat.copy(title = cat.title.trim())) }) { categoryEdit = null }
-            }) { Text(localized("Сохранить", "Save", lang), color = NavTodayVisualTokens.accentInk(p.dark)) } },
-            dismissButton = { TextButton(onClick = { categoryEdit = null }) { Text(localized("Отмена", "Cancel", lang), color = p.muted) } })
-    }
-    if (deleteDoc != null || deleteCat != null) NavGlassAlertDialog(p, neutralSurface = true, neutralActions = true,
-        onDismissRequest = { deleteDoc = null; deleteCat = null },
+    if (deleteDoc != null) NavGlassAlertDialog(p, neutralSurface = true, neutralActions = true,
+        onDismissRequest = { deleteDoc = null },
         title = { Text(localized("Удалить?", "Delete?", lang)) },
         text = { Text(localized("Действие нельзя отменить. Ранее созданные архивы не изменятся.", "This cannot be undone. Existing backups are unchanged.", lang)) },
         confirmButton = { TextButton(enabled = !busy, onClick = {
-            val id = deleteDoc; val cat = deleteCat
-            mutate({ if (id != null) store.delete(id) else store.deleteCategory(cat!!) }) {
-                if (id != null) detailId = null
-                if (cat == categoryFilter) categoryFilter = null
-                deleteDoc = null; deleteCat = null
+            val id = deleteDoc
+            if (id != null) mutate({ store.delete(id) }) {
+                detailId = null
+                deleteDoc = null
             }
         }) { Text(localized("Удалить", "Delete", lang), color = p.systemRed) } },
-        dismissButton = { TextButton(onClick = { deleteDoc = null; deleteCat = null }) { Text(localized("Отмена", "Cancel", lang), color = p.muted) } })
+        dismissButton = { TextButton(onClick = { deleteDoc = null }) { Text(localized("Отмена", "Cancel", lang), color = p.muted) } })
     backupMode?.let { mode ->
+        val legacy = mode == "legacy"
+        fun dismissBackup() { backupMode = null; legacyRestoreUri = null; pass = "" }
         NavGlassAlertDialog(p, neutralSurface = true, neutralActions = true,
-            onDismissRequest = { backupMode = null; pass = ""; passConfirm = "" },
-            title = { Text(if (mode == "export") localized("Защищённый экспорт", "Encrypted backup", lang) else localized("Импорт архива", "Restore backup", lang)) },
+            onDismissRequest = { dismissBackup() },
+            title = { Text(if (legacy) localized("Старый защищённый архив", "Legacy encrypted backup", lang) else localized("Экспорт архива", "Export backup", lang)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(localized("Пароль от 10 символов. Восстановить забытый пароль невозможно. Импорт добавляет отсутствующие записи без замены существующих.", "Password: at least 10 characters. Lost passwords cannot be recovered. Restore adds missing records without overwriting existing ones.", lang))
-                    OutlinedTextField(pass, { pass = it.take(256) }, label = { Text(localized("Пароль", "Password", lang)) }, singleLine = true, visualTransformation = PasswordVisualTransformation())
-                    if (mode == "export") OutlinedTextField(passConfirm, { passConfirm = it.take(256) }, label = { Text(localized("Повторите пароль", "Confirm password", lang)) }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                    if (legacy) {
+                        Text(localized("Этот файл был зашифрован в предыдущей версии. Введите пароль, заданный при его создании.", "This file was encrypted in an earlier version. Enter its original password.", lang))
+                        OutlinedTextField(pass, { pass = it.take(256) }, label = { Text(localized("Пароль архива", "Archive password", lang)) }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                    } else {
+                        Text(localized("Архив содержит все личные документы и не защищён паролем. Храните его в безопасном месте. Для крюинга используйте отправку выбранных документов.", "The archive contains all personal documents and is not password protected. Keep it somewhere safe. To send documents to crewing, use Share documents.", lang))
+                    }
                 }
             },
-            confirmButton = { TextButton(enabled = !busy && pass.length >= 10 && (mode != "export" || pass == passConfirm), onClick = {
-                backupMode = null
-                if (mode == "export") export.launch("NavTasks_Certificates.navcert") else restore.launch(arrayOf("application/octet-stream", "*/*"))
-            }) { Text(localized("Продолжить", "Continue", lang), color = NavTodayVisualTokens.accentInk(p.dark)) } },
-            dismissButton = { TextButton(onClick = { backupMode = null; pass = ""; passConfirm = "" }) { Text(localized("Отмена", "Cancel", lang), color = p.muted) } })
+            confirmButton = { TextButton(enabled = !busy && (!legacy || (pass.length >= 10 && legacyRestoreUri != null)), onClick = {
+                if (legacy) {
+                    val uri = legacyRestoreUri
+                    val password = pass.toCharArray()
+                    dismissBackup()
+                    if (uri != null) restoreArchive(uri, password) else password.fill('\u0000')
+                } else {
+                    dismissBackup()
+                    export.launch("NavTasks_Certificates.zip")
+                }
+            }) { Text(if (legacy) localized("Импорт", "Import", lang) else localized("Экспорт", "Export", lang), color = NavTodayVisualTokens.accentInk(p.dark)) } },
+            dismissButton = { TextButton(onClick = { dismissBackup() }) { Text(localized("Отмена", "Cancel", lang), color = p.muted) } })
     }
 }
 
