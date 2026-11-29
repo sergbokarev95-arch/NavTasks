@@ -71,6 +71,10 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
     var lock by remember { mutableStateOf(certLockEnabled(context)) }
     var unlocked by remember { mutableStateOf(!lock) }
     var signal by remember { mutableStateOf<CancellationSignal?>(null) }
+    var authInProgress by remember { mutableStateOf(false) }
+    var authGeneration by remember { mutableIntStateOf(0) }
+    var autoPromptPending by remember { mutableStateOf(lock) }
+    var resumed by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf(false) }
     var catalog by remember { mutableStateOf<CertCatalog?>(null) }
@@ -99,14 +103,23 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
         window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val lifecycle = (activity as? androidx.activity.ComponentActivity)?.lifecycle
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP && lock) {
-                unlocked = false
-                preview = null
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> resumed = true
+                Lifecycle.Event.ON_PAUSE -> resumed = false
+                Lifecycle.Event.ON_STOP -> if (lock && unlocked) {
+                    unlocked = false
+                    preview = null
+                    autoPromptPending = true
+                }
+                else -> Unit
             }
         }
+        resumed = lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true
         lifecycle?.addObserver(observer)
         onDispose {
             lifecycle?.removeObserver(observer)
+            // Invalidate callbacks before cancellation: a departed vault never unlocks.
+            authGeneration++
             signal?.cancel()
             if (!wasSecure) window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
@@ -118,16 +131,29 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
         }
     }
     fun auth(change: Boolean? = null) {
-        signal?.cancel()
-        signal = certAuthenticate(context, lang) { ok ->
-            signal = null
-            if (ok) {
-                if (change != null) {
-                    runCatching { certSetLock(context, change) }.onSuccess { lock = change }.onFailure { error = true }
+        if (authInProgress || !resumed) return
+        autoPromptPending = false
+        authInProgress = true
+        error = false
+        val generation = ++authGeneration
+        signal = certAuthenticate(context, lang, requireConfirmation = change != null) { ok ->
+            if (generation == authGeneration) {
+                signal = null
+                authInProgress = false
+                if (ok) {
+                    if (change != null) {
+                        runCatching { certSetLock(context, change) }.onSuccess { lock = change }.onFailure { error = true }
+                    }
+                    unlocked = true
+                    autoPromptPending = false
                 }
-                unlocked = true
-            } else error = true
+                // Cancel or terminal failure keeps the vault locked. Only a
+                // deliberate retry or a new entry may launch another prompt.
+            }
         }
+    }
+    LaunchedEffect(lock, unlocked, resumed, autoPromptPending, authInProgress) {
+        if (certShouldAutoPrompt(lock, unlocked, resumed, autoPromptPending, authInProgress)) auth()
     }
     fun mutate(action: () -> CertCatalog, done: () -> Unit = {}) {
         if (busy) return
@@ -243,7 +269,11 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
         if (!unlocked) {
             ReferenceManualPanel(p) {
                 Text(localized("Личные документы защищены", "Personal documents are locked", lang), color = p.text)
-                NavSettingsAction(localized("Разблокировать", "Unlock", lang), p, accent = true) { auth() }
+                if (authInProgress || autoPromptPending) {
+                    Text(localized("Подтвердите личность", "Verify your identity", lang), color = p.muted, fontSize = 13.sp)
+                } else {
+                    NavSettingsAction(localized("Повторить", "Try again", lang), p, enabled = resumed, accent = true) { auth() }
+                }
             }
         } else if (c == null) {
             if (!error) CircularProgressIndicator(color = NavTodayVisualTokens.accentInk(p.dark))

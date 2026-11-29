@@ -26,7 +26,8 @@ internal fun certLockEnabled(c: Context): Boolean =
 internal fun certSetLock(c: Context, enabled: Boolean) {
     check(c.getSharedPreferences("navtasks-certificate-lock", Context.MODE_PRIVATE).edit().putBoolean("enabled", enabled).commit())
 }
-internal fun certAuthenticate(context: Context, lang: UiLanguage, result: (Boolean) -> Unit): CancellationSignal? {
+internal fun certAuthenticate(context: Context, lang: UiLanguage,
+    requireConfirmation: Boolean, result: (Boolean) -> Unit): CancellationSignal? {
     val activity = certActivity(context) ?: run { result(false); return null }
     val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
     if (activity.getSystemService(BiometricManager::class.java).canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
@@ -37,7 +38,8 @@ internal fun certAuthenticate(context: Context, lang: UiLanguage, result: (Boole
         BiometricPrompt.Builder(activity)
             .setTitle(localized("Мои сертификаты", "My certificates", lang))
             .setSubtitle(localized("Подтвердите личность", "Verify your identity", lang))
-            .setAllowedAuthenticators(authenticators).build()
+            .setAllowedAuthenticators(authenticators)
+            .setConfirmationRequired(requireConfirmation).build()
             .authenticate(signal, activity.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(r: BiometricPrompt.AuthenticationResult) { result(true) }
                 override fun onAuthenticationError(code: Int, message: CharSequence) { result(false) }
@@ -45,6 +47,11 @@ internal fun certAuthenticate(context: Context, lang: UiLanguage, result: (Boole
     } catch (_: Exception) { result(false); return null }
     return signal
 }
+
+/** Consume exactly one automatic request per entry or genuine background lock. */
+internal fun certShouldAutoPrompt(lock: Boolean, unlocked: Boolean, resumed: Boolean,
+    pending: Boolean, inProgress: Boolean): Boolean =
+    lock && !unlocked && resumed && pending && !inProgress
 
 /** Dedicated provider: only copies of explicitly selected attachments, read-only grants. */
 class CertificateShareProvider : FileProvider(R.xml.navtasks_certificate_share_paths) {
