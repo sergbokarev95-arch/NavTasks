@@ -14,6 +14,7 @@ internal data class SeaCertificate(
     val number: String = "", val issuer: String = "", val issued: LocalDate? = null,
     val expiry: LocalDate? = null, val reminders: List<Int> = listOf(180, 90, 30, 7),
     val notes: String = "", val attachments: List<CertAttachment> = emptyList(),
+    val templateId: String? = null,
 )
 internal data class CertCatalog(val categories: List<CertCategory>, val documents: List<SeaCertificate>)
 internal val certDefaults = listOf("identity", "competency", "stcw", "tanker", "medical", "flag", "other").map { CertCategory(it) }
@@ -54,6 +55,7 @@ internal fun validateCertCatalog(c: CertCatalog) {
     for (d in c.documents) {
         require(certValidId(d.id) && d.title.isNotBlank() && d.title.length <= 300 && d.category in cats)
         require(d.number.length <= 300 && d.issuer.length <= 300 && d.notes.length <= 10000)
+        require(d.templateId == null || certValidId(d.templateId))
         require(d.issued == null || d.expiry == null || d.issued <= d.expiry)
         require(listOfNotNull(d.issued, d.expiry).all { it.year in 1900..2200 })
         require(d.reminders.size <= 20 && d.reminders.distinct().size == d.reminders.size && d.reminders.all { it in 1..3650 })
@@ -74,7 +76,7 @@ internal fun certEncode(c: CertCatalog): String {
             JSONObject().put("id", d.id).put("title", d.title).put("category", d.category)
                 .put("number", d.number).put("issuer", d.issuer).put("issued", d.issued?.toString() ?: "")
                 .put("expiry", d.expiry?.toString() ?: "").put("reminders", JSONArray(d.reminders))
-                .put("notes", d.notes).put("attachments", JSONArray(d.attachments.map { a ->
+                .put("notes", d.notes).put("templateId", d.templateId ?: "").put("attachments", JSONArray(d.attachments.map { a ->
                     JSONObject().put("id", a.id).put("name", a.name).put("mime", a.mime).put("bytes", a.bytes).put("sha", a.sha)
                 }))
         })).toString()
@@ -99,7 +101,7 @@ internal fun certDecode(raw: String): CertCatalog {
             List(rem.length()) { rem.getInt(it) }, d.getString("notes"),
             List(att.length()) { k -> att.getJSONObject(k).let {
                 CertAttachment(it.getString("id"), it.getString("name"), it.getString("mime"), it.getLong("bytes"), it.getString("sha"))
-            } })
+            } }, d.optString("templateId", "").takeIf { it.isNotBlank() })
     })
     validateCertCatalog(c)
     return c
