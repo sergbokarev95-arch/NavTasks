@@ -70,3 +70,5 @@
 - Certificate lock: auto-launch system strong biometric/device credential prompt on entry and after background relock, consume request once, no loop after cancel. Request no explicit confirmation for ordinary unlock only; OEM may ignore hint. Keep explicit authentication for changing lock and reject stale callbacks. No weakening of biometric strength.
 
 - Certificate UI: separate settings via glass gear; floating 54dp Add at bottom right. Category first, then localized template list with disabled already-added types; stable template ID, conservative legacy-title matching and custom document choice. Camera scanning local only, auto/manual toggle, stationary detected quad and successful AF before auto capture, corner review and perspective correction; scan explicitly accepted into private vault. Preserve existing metadata, backup format compatibility and screenshot protection.
+
+- Owner-approved temporary screenshot exception for numbered beta APKs only (2026-11-30). Stable must restore FLAG_SECURE automatically, fail closed for unknown versions, preserve unrelated secure flags; no biometric or storage changes. Use dummy or redacted screenshots only.
