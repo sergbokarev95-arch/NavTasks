@@ -38,7 +38,7 @@ class NavCertificateCompactEditorTest {
         val ui=File(root+"CertificateUi.kt").readText()
         assertTrue(ui.contains("modifier = Modifier.heightIn(max = 300.dp)"))
         assertTrue(ui.contains("certWithIssueDate(d, it, indefiniteConfirmed)"))
-        assertTrue(ui.contains("reminderMonths = certDefaultReminderMonths"))
+        assertTrue(ui.contains("editor = SeaCertificate(category = \"\", reminders = emptyList(), reminderMonths = emptyList())"))
         assertTrue(File(root+"NavCertificateAlerts.kt").readText().contains("docs.flatMap(::certReminderDates)"))
     }
 }

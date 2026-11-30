@@ -296,7 +296,7 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
             preview != null -> preview = null
             detailId != null -> detailId = null
             settingsOpen -> settingsOpen = false
-            selecting -> { selecting = false; selected = emptySet(); scanExportSaved = false }
+            selecting -> { selecting = false; settingsOpen = true; selected = emptySet(); scanExportSaved = false }
             search -> { search = false; query = "" }
             else -> onBack()
         }
@@ -336,12 +336,15 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
             color = p.systemRed, fontSize = 13.sp, modifier = Modifier.padding(8.dp))
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = NavTodayVisualTokens.accentInk(p.dark))
         if (!unlocked) {
-            ReferenceManualPanel(p) {
-                Text(localized("Личные документы защищены", "Personal documents are locked", lang), color = p.text)
-                if (authInProgress || autoPromptPending) {
-                    Text(localized("Подтвердите личность", "Verify your identity", lang), color = p.muted, fontSize = 13.sp)
-                } else {
-                    NavSettingsAction(localized("Повторить", "Try again", lang), p, enabled = resumed, accent = true) { auth() }
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                if (!authInProgress && !autoPromptPending) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(localized("Личные документы защищены", "Personal documents are locked", lang),
+                            color = p.muted, fontSize = 14.sp, textAlign = TextAlign.Center)
+                        NavSettingsAction(localized("Повторить", "Try again", lang), p, enabled = resumed, accent = true) { auth() }
+                    }
                 }
             }
         } else if (c == null) {
@@ -376,6 +379,14 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
                 ReferenceManualPanel(p) {
                     NavEventSwitchRow(localized("Защита биометрией / PIN", "Biometric / device PIN lock", lang), lock, p) { if (!busy) auth(it) }
                     Text(localized("При входе автоматически проверяется личность.", "Automatically authenticate on entry.", lang), color = p.muted, fontSize = 12.sp)
+                }
+                ReferenceManualPanel(p) {
+                    NavSettingsAction(localized("Экспорт сканов", "Export scans", lang), p,
+                        enabled = !busy && c.documents.any { it.attachments.isNotEmpty() }) {
+                        settingsOpen = false; selecting = true; selected = emptySet(); scanExportSaved = false
+                    }
+                    Text(localized("Выбор документов для отправки в крюинг или сохранения ZIP.", "Select documents to share with crewing or save as ZIP.", lang),
+                        color = p.muted, fontSize = 12.sp)
                 }
                 ReferenceManualPanel(p) {
                     Text(localized("Резервная копия", "Backup", lang), color = p.text, fontWeight = FontWeight.Medium)
@@ -437,12 +448,7 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = { selecting = true; selected = emptySet(); scanExportSaved = false },
-                    enabled = !busy && c.documents.any { it.attachments.isNotEmpty() }) {
-                    Text(localized("Экспорт сканов", "Export scans", lang), color = p.text)
-                }
-            }
+            Spacer(Modifier.height(8.dp))
             LazyColumn(Modifier.weight(1f).revealSearchOnSettledTopPull(listState, search) { search = true }
                 .dismissSearchImeOnResultsGesture(search), state = listState,
                 verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 90.dp)) {
@@ -469,7 +475,7 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
         val add: () -> Unit = {
             original = null; staged = emptyList()
             indefiniteConfirmed = false; customTitleMode = false
-            editor = SeaCertificate(category = "", reminders = emptyList(), reminderMonths = certDefaultReminderMonths)
+            editor = SeaCertificate(category = "", reminders = emptyList(), reminderMonths = emptyList())
         }
         Box(Modifier.align(Alignment.BottomEnd).padding(end = 19.dp, bottom = 16.dp)) {
             if (backdrop != null) NavLiquidGlassAddButton(p, backdrop, add)
@@ -764,7 +770,7 @@ private fun CertificateEditor(d: SeaCertificate, original: SeaCertificate?, cate
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                CertificateReminderChip(localized("Сканировать", "Scan", lang), true, p, Modifier.weight(1f)) { if (!busy && d.attachments.size < 50) onScan() }
+                CertificateReminderChip(localized("Сканировать", "Scan", lang), false, p, Modifier.weight(1f)) { if (!busy && d.attachments.size < 50) onScan() }
                 CertificateReminderChip(localized("Добавить файлы", "Add files", lang), false, p, Modifier.weight(1f)) { if (!busy && d.attachments.size < 50) onAdd() }
             }
         }
