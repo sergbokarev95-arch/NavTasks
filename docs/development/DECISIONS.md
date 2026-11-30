@@ -78,3 +78,5 @@
 - Crewing export: separate from NavTasks backup. Select individual certificates, entire categories or all categories, only documents with attachments. Export original scans (PDF/JPEG/PNG) via share or plain scans-only ZIP, without catalogue fields/password; safe unique filenames based on certificate titles. No changes to backup restore or certificate editor in this step.
 
 - Certificate editor: compact grouped fields and scrollable bounded picker; suggested expiry +5 years from issue, editable and not a statutory validity rule. Preserve manual/indefinite values; calendar 1/3/6/12 month reminders and optional custom day intervals, preserve legacy day reminders. Shared reminder date function for Today and alarm scheduling.
+
+- Certificate polish: scan export under certificate settings, returns there on back. No panel behind automatic biometric prompt; centered retry after cancellation. New records have no advance reminders selected; expiry-day reminder retained and existing selections preserved. Scan button neutral without selection outline.
