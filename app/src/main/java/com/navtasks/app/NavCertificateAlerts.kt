@@ -28,9 +28,7 @@ internal object NavCertificateAlerts {
         val docs = runCatching { CertificateStore(c).read().documents }.getOrNull() ?: return
         val now = LocalDateTime.now()
         val today = now.toLocalDate()
-        val dates = docs.flatMap { d ->
-            d.expiry?.let { listOf(it) + d.reminders.map { lead -> it.minusDays(lead.toLong()) } }.orEmpty()
-        }.distinct().filter { it >= today }.sorted()
+        val dates = docs.flatMap(::certReminderDates).distinct().filter { it >= today }.sorted()
         val next = dates.map { it.atTime(settings.reminderHour, settings.reminderMinute) }
             .firstOrNull { it > now } ?: return
         val at = next.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()

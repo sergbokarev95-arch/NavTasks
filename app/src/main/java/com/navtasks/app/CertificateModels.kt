@@ -15,6 +15,7 @@ internal data class SeaCertificate(
     val expiry: LocalDate? = null, val reminders: List<Int> = listOf(180, 90, 30, 7),
     val notes: String = "", val attachments: List<CertAttachment> = emptyList(),
     val templateId: String? = null,
+    val reminderMonths: List<Int> = emptyList(),
 )
 internal data class CertCatalog(val categories: List<CertCategory>, val documents: List<SeaCertificate>)
 internal val certDefaults = listOf("identity", "competency", "stcw", "tanker", "medical", "flag", "other").map { CertCategory(it) }
@@ -38,9 +39,27 @@ internal fun certStatus(d: SeaCertificate, day: LocalDate): CertStatus {
         else -> CertStatus.VALID
     }
 }
-internal fun certDueOn(d: SeaCertificate, day: LocalDate): Boolean {
-    val expiry = d.expiry ?: return false
-    return day <= expiry && (day == expiry || d.reminders.any { expiry.minusDays(it.toLong()) == day })
+internal val certDefaultReminderMonths = listOf(1, 3, 6, 12)
+internal fun certReminderDates(d: SeaCertificate): List<LocalDate> {
+    val expiry = d.expiry ?: return emptyList()
+    return (listOf(expiry) + d.reminders.map { expiry.minusDays(it.toLong()) } +
+        d.reminderMonths.map { expiry.minusMonths(it.toLong()) }).distinct().sorted()
+}
+internal fun certDueOn(d: SeaCertificate, day: LocalDate): Boolean = day in certReminderDates(d)
+
+/** Suggest five years only for an unset expiry or the previous automatic suggestion.
+ * Never overwrite an independently set expiry or explicitly indefinite certificate. */
+internal fun certWithIssueDate(d: SeaCertificate, issue: LocalDate, indefinite: Boolean): SeaCertificate {
+    val followsIssue = d.expiry == null || d.issued?.plusYears(5) == d.expiry
+    val expiry = if (!indefinite && followsIssue) issue.plusYears(5).takeIf { it.year <= 2200 } else d.expiry
+    return d.copy(issued = issue, expiry = expiry)
+}
+internal fun certReminderMonthLabel(months: Int, lang: UiLanguage): String = when (months) {
+    1 -> localized("1 месяц", "1 month", lang)
+    3 -> localized("3 месяца", "3 months", lang)
+    6 -> localized("Полгода", "6 months", lang)
+    12 -> localized("1 год", "1 year", lang)
+    else -> localized("$months мес.", "$months mo.", lang)
 }
 internal fun certValidId(id: String) = id.length in 1..64 && id.all { it.isLetterOrDigit() && it.code < 128 || it == '-' }
 internal fun validateCertCatalog(c: CertCatalog) {
@@ -59,6 +78,7 @@ internal fun validateCertCatalog(c: CertCatalog) {
         require(d.issued == null || d.expiry == null || d.issued <= d.expiry)
         require(listOfNotNull(d.issued, d.expiry).all { it.year in 1900..2200 })
         require(d.reminders.size <= 20 && d.reminders.distinct().size == d.reminders.size && d.reminders.all { it in 1..3650 })
+        require(d.reminderMonths.size <= 12 && d.reminderMonths.distinct().size == d.reminderMonths.size && d.reminderMonths.all { it in certDefaultReminderMonths })
         require(d.attachments.size <= 50)
     }
     for (a in files) {
@@ -76,7 +96,7 @@ internal fun certEncode(c: CertCatalog): String {
             JSONObject().put("id", d.id).put("title", d.title).put("category", d.category)
                 .put("number", d.number).put("issuer", d.issuer).put("issued", d.issued?.toString() ?: "")
                 .put("expiry", d.expiry?.toString() ?: "").put("reminders", JSONArray(d.reminders))
-                .put("notes", d.notes).put("templateId", d.templateId ?: "").put("attachments", JSONArray(d.attachments.map { a ->
+                .put("notes", d.notes).put("templateId", d.templateId ?: "").put("reminderMonths", JSONArray(d.reminderMonths)).put("attachments", JSONArray(d.attachments.map { a ->
                     JSONObject().put("id", a.id).put("name", a.name).put("mime", a.mime).put("bytes", a.bytes).put("sha", a.sha)
                 }))
         })).toString()
@@ -93,6 +113,8 @@ internal fun certDecode(raw: String): CertCatalog {
         val d = docs.getJSONObject(i)
         val rem = d.getJSONArray("reminders")
         val att = d.getJSONArray("attachments")
+        val months = d.optJSONArray("reminderMonths") ?: JSONArray()
+        require(months.length() <= 12)
         require(rem.length() <= 20 && att.length() <= 50)
         SeaCertificate(d.getString("id"), d.getString("title"), d.getString("category"),
             d.getString("number"), d.getString("issuer"),
@@ -101,7 +123,7 @@ internal fun certDecode(raw: String): CertCatalog {
             List(rem.length()) { rem.getInt(it) }, d.getString("notes"),
             List(att.length()) { k -> att.getJSONObject(k).let {
                 CertAttachment(it.getString("id"), it.getString("name"), it.getString("mime"), it.getLong("bytes"), it.getString("sha"))
-            } }, d.optString("templateId", "").takeIf { it.isNotBlank() })
+            } }, d.optString("templateId", "").takeIf { it.isNotBlank() }, List(months.length()) { months.getInt(it) })
     })
     validateCertCatalog(c)
     return c

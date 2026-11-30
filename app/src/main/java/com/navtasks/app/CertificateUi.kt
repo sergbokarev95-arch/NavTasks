@@ -7,6 +7,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -353,7 +359,9 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
                     d.issued?.let { Text(localized("Выдан: ", "Issued: ", lang) + navDate(it, lang, true), color = p.text) }
                     Text(localized("Действует до: ", "Expiry: ", lang) + (d.expiry?.let { navDate(it, lang, true) }
                         ?: localized("Бессрочный", "No expiry", lang)), color = p.text)
-                    if (d.expiry != null) Text(localized("Напоминания (дней): ", "Reminders (days): ", lang) + d.reminders.sortedDescending().joinToString(), color = p.muted)
+                    if (d.expiry != null) Text(localized("Напоминания: ", "Reminders: ", lang) +
+                        (d.reminderMonths.sortedDescending().map { certReminderMonthLabel(it, lang) } +
+                            d.reminders.sortedDescending().map { localized("$it дн.", "$it d", lang) }).joinToString().ifBlank { localized("В день окончания", "On expiry date", lang) }, color = p.muted)
                     if (d.notes.isNotBlank()) Text(d.notes, color = p.text)
                 }
                 d.attachments.forEach { a -> NavSettingsAction(a.name, p, enabled = !busy) { preview = a } }
@@ -461,7 +469,7 @@ internal fun CertificateScreen(p: NavPalette, lang: UiLanguage, onBack: () -> Un
         val add: () -> Unit = {
             original = null; staged = emptyList()
             indefiniteConfirmed = false; customTitleMode = false
-            editor = SeaCertificate(category = "")
+            editor = SeaCertificate(category = "", reminders = emptyList(), reminderMonths = certDefaultReminderMonths)
         }
         Box(Modifier.align(Alignment.BottomEnd).padding(end = 19.dp, bottom = 16.dp)) {
             if (backdrop != null) NavLiquidGlassAddButton(p, backdrop, add)
@@ -582,6 +590,43 @@ private fun CertificateScanSelection(c: CertCatalog, selected: Set<String>, p: N
 }
 
 @Composable
+private fun CertificateCompactPanel(p: NavPalette, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().personalNoteCard(p, NavEventLayout.cardRadius)
+        .padding(horizontal = NavEventLayout.cardInset, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp), content = content)
+}
+
+@Composable
+private fun CertificateCompactField(label: String, value: String, onChange: (String) -> Unit, p: NavPalette,
+    multiline: Boolean = false, numeric: Boolean = false) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(label, color = p.muted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        BasicTextField(value, onChange, singleLine = !multiline, minLines = if (multiline) 2 else 1,
+            maxLines = if (multiline) 6 else 1,
+            keyboardOptions = if (numeric) KeyboardOptions(keyboardType = KeyboardType.Number) else NavSentenceKeyboard,
+            textStyle = TextStyle(color = p.text, fontSize = 15.sp, lineHeight = 20.sp),
+            cursorBrush = SolidColor(NavTodayVisualTokens.accentInk(p.dark)),
+            modifier = Modifier.fillMaxWidth().personalNoteCard(p, 12.dp, nested = true),
+            decorationBox = { inner ->
+                Box(Modifier.fillMaxWidth().heightIn(min = if (multiline) 60.dp else 36.dp)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    contentAlignment = if (multiline) Alignment.TopStart else Alignment.CenterStart) { inner() }
+            })
+    }
+}
+
+@Composable
+private fun CertificateReminderChip(label: String, active: Boolean, p: NavPalette, modifier: Modifier, onClick: () -> Unit) {
+    val accent = NavTodayVisualTokens.accentInk(p.dark)
+    Box(modifier.heightIn(min = 40.dp).personalNoteCard(p, 13.dp, nested = true)
+        .then(if (active) Modifier.border(1.5.dp, accent, RoundedCornerShape(13.dp)) else Modifier)
+        .glassClickable(onClick = onClick).padding(horizontal = 4.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center) {
+        Text(label, color = if (active) accent else p.text, fontSize = 13.sp, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
 private fun CertificateEditor(d: SeaCertificate, original: SeaCertificate?, categories: List<CertCategory>,
     documents: List<SeaCertificate>, p: NavPalette, lang: UiLanguage, busy: Boolean, error: Boolean,
     indefiniteConfirmed: Boolean, onIndefinite: (Boolean) -> Unit,
@@ -589,6 +634,7 @@ private fun CertificateEditor(d: SeaCertificate, original: SeaCertificate?, cate
     onDismiss: () -> Unit, onAdd: () -> Unit, onScan: () -> Unit, onSave: () -> Unit) {
     var dateMode by remember { mutableStateOf<String?>(null) }
     var custom by remember { mutableStateOf("") }
+    var customOpen by remember { mutableStateOf(false) }
     var categoryMenu by remember { mutableStateOf(false) }
     var typeMenu by remember { mutableStateOf(false) }
     val category = categories.firstOrNull { it.id == d.category }
@@ -598,11 +644,11 @@ private fun CertificateEditor(d: SeaCertificate, original: SeaCertificate?, cate
     ReferenceEditorSheet(p, lang, localized("Сертификат", "Certificate", lang), !busy && valid && d != original, onDismiss, onSave) {
         if (error) Text(localized("Не удалось добавить или сохранить файл.", "Could not add or save the file.", lang), color = p.systemRed)
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = NavTodayVisualTokens.accentInk(p.dark))
-        ReferenceManualPanel(p) {
+        CertificateCompactPanel(p) {
             Box {
                 NavEventValueRow(localized("Категория", "Category", lang), category?.let { certCategoryName(it, lang) }
                     ?: localized("Выбрать", "Select", lang), p, chevron = true) { if (!busy) categoryMenu = true }
-                NavPopoverMenu(p, categoryMenu, { categoryMenu = false }, neutralStyle = true) {
+                NavPopoverMenu(p, categoryMenu, { categoryMenu = false }, modifier = Modifier.heightIn(max = 300.dp), neutralStyle = true) {
                     categories.forEach { cat ->
                         NavPopoverAction(certCategoryName(cat, lang), p, selected = cat.id == d.category) {
                             if (cat.id != d.category) {
@@ -626,7 +672,7 @@ private fun CertificateEditor(d: SeaCertificate, original: SeaCertificate?, cate
                         certTemplates.firstOrNull { it.id == d.templateId }?.label(lang)
                             ?: if (customTitleMode) localized("Свой документ", "Custom document", lang) else localized("Выбрать", "Select", lang),
                         p, chevron = true) { if (!busy) typeMenu = true }
-                    NavPopoverMenu(p, typeMenu, { typeMenu = false }, neutralStyle = true) {
+                    NavPopoverMenu(p, typeMenu, { typeMenu = false }, modifier = Modifier.heightIn(max = 300.dp), neutralStyle = true) {
                         certTemplates.filter { it.category == category.id }.forEach { template ->
                             val used = certTemplateUsed(template, documents, d.id)
                             NavPopoverAction(template.label(lang) + if (used) localized(" · Добавлен", " · Added", lang) else "",
@@ -646,41 +692,70 @@ private fun CertificateEditor(d: SeaCertificate, original: SeaCertificate?, cate
         }
         if (duplicate) Text(localized("Этот документ уже добавлен.", "This document has already been added.", lang), color = p.systemRed)
         if (category != null && (customTitleMode || d.templateId != null)) {
-        if (customTitleMode) ReferenceField(localized("Название", "Title", lang), d.title, { onChange(d.copy(title = it.take(300))) }, p)
-        ReferenceField(localized("Номер сертификата", "Certificate number", lang), d.number, { onChange(d.copy(number = it.take(300))) }, p)
-        ReferenceField(localized("Кем выдан", "Issued by", lang), d.issuer, { onChange(d.copy(issuer = it.take(300))) }, p)
-        ReferenceManualPanel(p) {
+        CertificateCompactPanel(p) {
+            if (customTitleMode) {
+                CertificateCompactField(localized("Название", "Title", lang), d.title, { onChange(d.copy(title = it.take(300))) }, p)
+                NavEventDivider(p)
+            }
+            CertificateCompactField(localized("Номер сертификата", "Certificate number", lang), d.number, { onChange(d.copy(number = it.take(300))) }, p)
+            NavEventDivider(p)
+            CertificateCompactField(localized("Кем выдан", "Issued by", lang), d.issuer, { onChange(d.copy(issuer = it.take(300))) }, p)
+        }
+        CertificateCompactPanel(p) {
             NavEventValueRow(localized("Дата выдачи", "Issue date", lang), d.issued?.let { navDate(it, lang, true) } ?: "—", p, chevron = true) { dateMode = "issued" }
-            if (d.issued != null) NavEventActionRow(localized("Очистить дату выдачи", "Clear issue date", lang), p) { onChange(d.copy(issued = null)) }
+            if (d.issued != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                Text(localized("Очистить", "Clear", lang), color = NavTodayVisualTokens.accentInk(p.dark), fontSize = 12.sp,
+                    modifier = Modifier.glassClickable { onChange(d.copy(issued = null)) }.padding(horizontal = 8.dp, vertical = 5.dp))
+            }
             NavEventDivider(p)
             NavEventSwitchRow(localized("Бессрочный", "No expiry", lang), d.expiry == null && indefiniteConfirmed, p) {
                 onIndefinite(it)
-                if (it) onChange(d.copy(expiry = null)) else dateMode = "expiry"
+                if (it) onChange(d.copy(expiry = null)) else if (d.issued != null && d.issued.plusYears(5).year <= 2200) onChange(d.copy(expiry = d.issued.plusYears(5))) else dateMode = "expiry"
             }
             if (d.expiry != null || !indefiniteConfirmed) NavEventValueRow(localized("Действует до", "Expiry date", lang), d.expiry?.let { navDate(it, lang, true) } ?: localized("Указать", "Select", lang), p, chevron = true) { dateMode = "expiry" }
             if (!valid && d.issued != null && d.expiry != null && d.issued > d.expiry) Text(localized("Дата окончания раньше даты выдачи", "Expiry precedes issue date", lang), color = p.systemRed)
         }
-        if (d.expiry != null) ReferenceManualPanel(p) {
-            Text(localized("Напомнить заранее (дней)", "Remind before expiry (days)", lang), color = p.text, fontWeight = FontWeight.Medium)
-            (listOf(180, 90, 30, 7) + d.reminders).distinct().sortedDescending().chunked(4).forEach { row ->
+        if (d.expiry != null) CertificateCompactPanel(p) {
+            Text(localized("Напомнить заранее", "Remind before expiry", lang), color = p.text, fontWeight = FontWeight.Medium, fontSize = 15.sp)
+            certDefaultReminderMonths.chunked(2).forEach { row ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     row.forEach { n ->
-                        val active = n in d.reminders
-                        Box(Modifier.weight(1f).heightIn(min = 44.dp).personalNoteCard(p, 13.dp, nested = true)
-                            .then(if (active) Modifier.border(1.5.dp, NavTodayVisualTokens.accentInk(p.dark), RoundedCornerShape(13.dp)) else Modifier)
-                            .glassClickable { if (active || d.reminders.size < 20) onChange(d.copy(reminders = if (active) d.reminders - n else d.reminders + n)) },
-                            contentAlignment = Alignment.Center) { Text(n.toString(), color = if (active) NavTodayVisualTokens.accentInk(p.dark) else p.text) }
+                        val active = n in d.reminderMonths
+                        CertificateReminderChip(certReminderMonthLabel(n, lang), active, p, Modifier.weight(1f)) {
+                            onChange(d.copy(reminderMonths = if (active) d.reminderMonths - n else d.reminderMonths + n))
+                        }
                     }
-                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
-            ReferenceField(localized("Свой интервал (1–3650 дней)", "Custom interval (1–3650 days)", lang), custom, { custom = it.filter(Char::isDigit).take(4) }, p)
-            NavSettingsAction(localized("Добавить интервал", "Add interval", lang), p, enabled = (custom.toIntOrNull() ?: 0) in 1..3650 && d.reminders.size < 20) {
-                custom.toIntOrNull()?.let { onChange(d.copy(reminders = (d.reminders + it).distinct())); custom = "" }
+            if (d.reminders.isNotEmpty()) {
+                Text(localized("Свои интервалы (дни)", "Custom intervals (days)", lang), color = p.muted, fontSize = 12.sp)
+                d.reminders.sortedDescending().chunked(3).forEach { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        row.forEach { n ->
+                            CertificateReminderChip(localized("$n дн. ×", "$n d ×", lang), true, p, Modifier.weight(1f)) {
+                                onChange(d.copy(reminders = d.reminders - n))
+                            }
+                        }
+                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+            NavEventDivider(p)
+            NavEventValueRow(localized("Свой интервал", "Custom interval", lang), "", p, chevron = true, expanded = customOpen) { customOpen = !customOpen }
+            if (customOpen) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.weight(1f)) {
+                        CertificateCompactField(localized("Дней (1–3650)", "Days (1–3650)", lang), custom,
+                            { custom = it.filter(Char::isDigit).take(4) }, p, numeric = true)
+                    }
+                    TextButton(enabled = (custom.toIntOrNull() ?: 0) in 1..3650 && d.reminders.size < 20, onClick = {
+                        custom.toIntOrNull()?.let { onChange(d.copy(reminders = (d.reminders + it).distinct())); custom = ""; customOpen = false }
+                    }) { Text(localized("Добавить", "Add", lang), color = NavTodayVisualTokens.accentInk(p.dark)) }
+                }
             }
             Text(localized("В день окончания также будет напоминание.", "A reminder also appears on the expiry date.", lang), color = p.muted, fontSize = 12.sp)
         }
-        ReferenceManualPanel(p) {
+        CertificateCompactPanel(p) {
             Text(localized("Вложения PDF / JPG / PNG", "PDF / JPG / PNG attachments", lang), color = p.text)
             d.attachments.forEach { a ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -688,18 +763,21 @@ private fun CertificateEditor(d: SeaCertificate, original: SeaCertificate?, cate
                     TextButton(enabled = !busy, onClick = { onChange(d.copy(attachments = d.attachments.filterNot { it.id == a.id })) }) { Text(localized("Убрать", "Remove", lang), color = p.systemRed) }
                 }
             }
-            NavSettingsAction(localized("Сканировать документ", "Scan document", lang), p, enabled = !busy && d.attachments.size < 50, accent = true, onClick = onScan)
-            NavEventDivider(p)
-            NavSettingsAction(localized("Добавить файлы", "Add files", lang), p, enabled = !busy && d.attachments.size < 50, onClick = onAdd)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                CertificateReminderChip(localized("Сканировать", "Scan", lang), true, p, Modifier.weight(1f)) { if (!busy && d.attachments.size < 50) onScan() }
+                CertificateReminderChip(localized("Добавить файлы", "Add files", lang), false, p, Modifier.weight(1f)) { if (!busy && d.attachments.size < 50) onAdd() }
+            }
         }
-        ReferenceField(localized("Комментарии", "Notes", lang), d.notes, { onChange(d.copy(notes = it.take(10000))) }, p, multiline = true)
+        CertificateCompactPanel(p) {
+            CertificateCompactField(localized("Комментарии", "Notes", lang), d.notes, { onChange(d.copy(notes = it.take(10000))) }, p, multiline = true)
+        }
         }
     }
     dateMode?.let { mode ->
-        NavDateWheelDialog(if (mode == "issued") d.issued ?: LocalDate.now() else d.expiry ?: LocalDate.now(), p, lang,
+        NavDateWheelDialog(if (mode == "issued") d.issued ?: LocalDate.now() else d.expiry ?: d.issued?.plusYears(5) ?: LocalDate.now(), p, lang,
             onDismiss = { dateMode = null }, onSelected = {
                 if (mode == "expiry") onIndefinite(false)
-                onChange(if (mode == "issued") d.copy(issued = it) else d.copy(expiry = it)); dateMode = null
+                onChange(if (mode == "issued") certWithIssueDate(d, it, indefiniteConfirmed) else d.copy(expiry = it)); dateMode = null
             })
     }
 }
